@@ -5,6 +5,60 @@
 
 #include <QUrl>
 
+class QLocalSocket;
+class QNetworkAccessManager;
+class QProcess;
+class QTimer;
+
+/**
+ * Watches one mpv process over its IPC socket and reports playback to
+ * Navidrome via reportPlayback.view: "playing" when a track starts, with
+ * periodic position updates (this is what shows up in the Navidrome UI's
+ * Now Playing), "paused" on pause, and "stopped" with the final position
+ * at track end (the server then registers the play/scrobbles if the
+ * track was listened to enough).
+ * Deletes itself (and its QProcess) when mpv exits.
+ */
+class MpvScrobbler : public QObject
+{
+    Q_OBJECT
+
+public:
+    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, QObject *parent = nullptr);
+
+    void start(QProcess *process, const QString &socketPath);
+
+private Q_SLOTS:
+    void tryConnect();
+    void onSocketReadyRead();
+    void onProcessFinished();
+
+private:
+    void sendObserve();
+    void sendReport(const QString &state, qint64 positionMs);
+    void finishCurrentTrack();
+    void beginTrack(const QString &songId);
+    QString songIdFromPath(const QString &path) const;
+
+    QProcess *m_process = nullptr;
+    QLocalSocket *m_socket = nullptr;
+    QNetworkAccessManager *m_network = nullptr;
+    QTimer *m_connectTimer = nullptr;
+    QTimer *m_reportTimer = nullptr;
+    QString m_baseUrl;
+    QString m_username;
+    QString m_token;
+    QString m_salt;
+    QString m_socketPath;
+    QByteArray m_buffer;
+    QString m_currentSongId;
+    double m_position = 0; // latest playback position, seconds
+    double m_maxPosition = 0; // furthest playback position reached, seconds
+    double m_duration = 0;
+    bool m_paused = false;
+    bool m_stoppedSent = false;
+};
+
 /**
  * KRunner plugin that searches songs on a Navidrome server (via its
  * Subsonic-compatible API) and plays the selected song.
@@ -31,6 +85,7 @@ private:
         QString password;
         QString triggerWord = QStringLiteral("music");
         QString playerCommand; // empty = system default player; may include args, e.g. "mpv --replaygain=album"
+        bool scrobble = true; // mpv only: report playback (now playing + scrobble) via reportPlayback.view
         int maxResults = 10;
         QString salt; // per-reload salt for Subsonic token auth
         QString token; // md5(password + salt)
@@ -46,6 +101,8 @@ private:
     QString streamUrlForId(const QString &songId) const;
     // Plays a list of stream URLs (single song or a whole album/playlist).
     void launchUrls(const QStringList &urls);
+    // Launches mpv (args already include the URLs) and scrobbles via IPC.
+    void launchMpv(const QString &program, QStringList args);
     // Fetches an album (getAlbum.view / "album" / "song") or a playlist
     // (getPlaylist.view / "playlist" / "entry") and plays/copies its tracks.
     void fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly);

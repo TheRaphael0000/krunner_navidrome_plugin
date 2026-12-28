@@ -2,9 +2,12 @@
 
 #include <QClipboard>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QLocalSocket>
 #include <QTextStream>
 #include <QEventLoop>
 #include <QGuiApplication>
@@ -76,6 +79,7 @@ void NavidromeRunner::reloadConfiguration()
         m_config.triggerWord = QStringLiteral("music");
     }
     m_config.playerCommand = group.readEntry("PlayerCommand", QString()).trimmed();
+    m_config.scrobble = group.readEntry("Scrobble", true);
     m_config.maxResults = qBound(1, group.readEntry("MaxResults", 10), 50);
 
     // Subsonic token auth: token = md5(password + salt). A fresh salt per
@@ -328,6 +332,195 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
     }
 }
 
+MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, QObject *parent)
+    : QObject(parent)
+    , m_baseUrl(std::move(baseUrl))
+    , m_username(std::move(username))
+    , m_token(std::move(token))
+    , m_salt(std::move(salt))
+{
+    m_network = new QNetworkAccessManager(this);
+}
+
+void MpvScrobbler::start(QProcess *process, const QString &socketPath)
+{
+    m_process = process;
+    m_socketPath = socketPath;
+    QFile::remove(m_socketPath); // stale socket from a previous run
+
+    m_socket = new QLocalSocket(this);
+    connect(m_socket, &QLocalSocket::readyRead, this, &MpvScrobbler::onSocketReadyRead);
+    connect(m_socket, &QLocalSocket::connected, this, &MpvScrobbler::sendObserve);
+
+    m_connectTimer = new QTimer(this);
+    m_connectTimer->setInterval(200);
+    connect(m_connectTimer, &QTimer::timeout, this, &MpvScrobbler::tryConnect);
+    m_connectTimer->start();
+    tryConnect();
+
+    // Periodic position reports keep the Navidrome UI's Now Playing session fresh.
+    m_reportTimer = new QTimer(this);
+    m_reportTimer->setInterval(10000);
+    connect(m_reportTimer, &QTimer::timeout, this, [this]() {
+        if (!m_currentSongId.isEmpty() && !m_paused && !m_stoppedSent) {
+            sendReport(QStringLiteral("playing"), qint64(m_position * 1000));
+        }
+    });
+    m_reportTimer->start();
+
+    connect(m_process, &QProcess::finished, this, &MpvScrobbler::onProcessFinished);
+    connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            onProcessFinished();
+        }
+    });
+}
+
+void MpvScrobbler::tryConnect()
+{
+    if (!m_process) {
+        m_connectTimer->stop();
+        return;
+    }
+    // Note: the process may not have been started yet when start() is called;
+    // keep retrying and let the finished/error handlers clean up.
+    if (m_socket->state() == QLocalSocket::ConnectedState || m_socket->state() == QLocalSocket::ConnectingState) {
+        return;
+    }
+    m_socket->connectToServer(m_socketPath);
+}
+
+void MpvScrobbler::sendObserve()
+{
+    m_connectTimer->stop();
+    m_socket->write("{\"command\": [\"observe_property\", 1, \"path\"]}\n"
+                    "{\"command\": [\"observe_property\", 2, \"playback-time\"]}\n"
+                    "{\"command\": [\"observe_property\", 3, \"duration\"]}\n"
+                    "{\"command\": [\"observe_property\", 4, \"pause\"]}\n");
+    m_socket->flush();
+}
+
+void MpvScrobbler::onSocketReadyRead()
+{
+    m_buffer += m_socket->readAll();
+    int newline;
+    while ((newline = m_buffer.indexOf('\n')) >= 0) {
+        const QByteArray line = m_buffer.left(newline);
+        m_buffer.remove(0, newline + 1);
+        if (line.isEmpty()) {
+            continue;
+        }
+        const QJsonObject event = QJsonDocument::fromJson(line).object();
+        const QString type = event.value(QStringLiteral("event")).toString();
+        if (type == QLatin1String("end-file")) {
+            if (event.value(QStringLiteral("reason")).toString() == QLatin1String("eof")) {
+                m_position = m_duration;
+                m_maxPosition = qMax(m_maxPosition, m_duration);
+            }
+            finishCurrentTrack();
+        } else if (type == QLatin1String("property-change")) {
+            const int id = event.value(QStringLiteral("id")).toInt();
+            if (id == 1) {
+                const QString songId = songIdFromPath(event.value(QStringLiteral("data")).toString());
+                if (songId != m_currentSongId) {
+                    finishCurrentTrack();
+                    beginTrack(songId);
+                }
+            } else if (id == 2) {
+                m_position = event.value(QStringLiteral("data")).toDouble();
+                m_maxPosition = qMax(m_maxPosition, m_position);
+            } else if (id == 3) {
+                m_duration = event.value(QStringLiteral("data")).toDouble();
+            } else if (id == 4) {
+                const bool paused = event.value(QStringLiteral("data")).toBool();
+                if (paused != m_paused) {
+                    m_paused = paused;
+                    if (!m_currentSongId.isEmpty() && !m_stoppedSent) {
+                        sendReport(paused ? QStringLiteral("paused") : QStringLiteral("playing"), qint64(m_position * 1000));
+                    }
+                }
+            }
+        }
+    }
+}
+
+void MpvScrobbler::onProcessFinished()
+{
+    finishCurrentTrack();
+    m_connectTimer->stop();
+    m_reportTimer->stop();
+    if (m_socket) {
+        m_socket->disconnect();
+        m_socket->close();
+    }
+    if (m_process) {
+        m_process->deleteLater();
+        m_process = nullptr;
+    }
+    deleteLater();
+}
+
+void MpvScrobbler::finishCurrentTrack()
+{
+    if (m_currentSongId.isEmpty() || m_stoppedSent) {
+        return;
+    }
+    m_stoppedSent = true;
+    // The server registers the play/scrobble if this position passes its
+    // threshold (half the track, or 4 minutes), and removes the UI session.
+    sendReport(QStringLiteral("stopped"), qint64(m_maxPosition * 1000));
+}
+
+void MpvScrobbler::beginTrack(const QString &songId)
+{
+    m_currentSongId = songId;
+    m_position = 0;
+    m_maxPosition = 0;
+    m_duration = 0;
+    m_paused = false;
+    m_stoppedSent = false;
+    if (!songId.isEmpty()) {
+        sendReport(QStringLiteral("playing"), 0);
+    }
+}
+
+QString MpvScrobbler::songIdFromPath(const QString &path) const
+{
+    return QUrlQuery(QUrl(path).query()).queryItemValue(QStringLiteral("id"));
+}
+
+void MpvScrobbler::sendReport(const QString &state, qint64 positionMs)
+{
+    if (m_currentSongId.isEmpty() || m_baseUrl.isEmpty()) {
+        return;
+    }
+    QUrl url(QStringLiteral("%1/rest/reportPlayback.view").arg(m_baseUrl));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("u"), m_username);
+    query.addQueryItem(QStringLiteral("t"), m_token);
+    query.addQueryItem(QStringLiteral("s"), m_salt);
+    query.addQueryItem(QStringLiteral("v"), QStringLiteral("1.16.1"));
+    query.addQueryItem(QStringLiteral("c"), QStringLiteral("krunner-navidrome"));
+    query.addQueryItem(QStringLiteral("f"), QStringLiteral("json"));
+    query.addQueryItem(QStringLiteral("mediaId"), m_currentSongId);
+    query.addQueryItem(QStringLiteral("mediaType"), QStringLiteral("song"));
+    query.addQueryItem(QStringLiteral("positionMs"), QString::number(positionMs));
+    query.addQueryItem(QStringLiteral("state"), state);
+    query.addQueryItem(QStringLiteral("playbackRate"), QStringLiteral("1.0"));
+    url.setQuery(query);
+
+    QNetworkRequest request(url);
+    request.setTransferTimeout(5000);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
+    QNetworkReply *reply = m_network->get(request);
+    connect(reply, &QNetworkReply::finished, this, [reply]() {
+        if (reply->error() != QNetworkReply::NoError) {
+            qWarning() << "Navidrome playback report failed:" << reply->errorString();
+        }
+        reply->deleteLater();
+    });
+}
+
 void NavidromeRunner::launchUrls(const QStringList &urls)
 {
     if (urls.isEmpty()) {
@@ -340,6 +533,12 @@ void NavidromeRunner::launchUrls(const QStringList &urls)
         QStringList args = QProcess::splitCommand(m_config.playerCommand);
         if (!args.isEmpty()) {
             const QString program = args.takeFirst();
+            const bool isMpv = QFileInfo(program).fileName().compare(QStringLiteral("mpv"), Qt::CaseInsensitive) == 0;
+            if (isMpv && m_config.scrobble && m_config.isConfigured()) {
+                args += urls;
+                launchMpv(program, args);
+                return;
+            }
             args += urls;
             QProcess::startDetached(program, args);
         }
@@ -360,6 +559,27 @@ void NavidromeRunner::launchUrls(const QStringList &urls)
         file.close();
         QDesktopServices::openUrl(QUrl::fromLocalFile(path));
     }
+}
+
+void NavidromeRunner::launchMpv(const QString &program, QStringList args)
+{
+    QString ipcPath;
+    for (int i = 0; i < args.size(); ++i) {
+        if (args.at(i) == QLatin1String("--input-ipc-server") && i + 1 < args.size()) {
+            ipcPath = args.at(i + 1);
+        } else if (args.at(i).startsWith(QLatin1String("--input-ipc-server="))) {
+            ipcPath = args.at(i).mid(qstrlen("--input-ipc-server="));
+        }
+    }
+    if (ipcPath.isEmpty()) {
+        ipcPath = QDir::temp().filePath(QStringLiteral("krunner-navidrome-%1.sock").arg(QUuid::createUuid().toString(QUuid::WithoutBraces).left(8)));
+        args.prepend(QStringLiteral("--input-ipc-server=%1").arg(ipcPath));
+    }
+
+    auto *process = new QProcess();
+    auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt);
+    scrobbler->start(process, ipcPath);
+    process->start(program, args);
 }
 
 void NavidromeRunner::fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly)

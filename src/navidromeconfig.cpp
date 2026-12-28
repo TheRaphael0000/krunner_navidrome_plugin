@@ -1,5 +1,6 @@
 #include "navidromeconfig.h"
 
+#include <QCheckBox>
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QSignalBlocker>
@@ -50,6 +51,10 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     m_maxResults->setValue(DefaultMaxResults);
     layout->addRow(i18n("Max results:"), m_maxResults);
 
+    m_scrobble = new QCheckBox(i18n("Report playback & scrobble (mpv only)"), widget());
+    m_scrobble->setChecked(true);
+    layout->addRow(QString(), m_scrobble);
+
     const auto markChanged = [this]() {
         markAsChanged();
     };
@@ -58,6 +63,7 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     connect(m_password, &QLineEdit::textChanged, this, markChanged);
     connect(m_triggerWord, &QLineEdit::textChanged, this, markChanged);
     connect(m_playerCommand, &QLineEdit::textChanged, this, markChanged);
+    connect(m_scrobble, &QCheckBox::toggled, this, markChanged);
     connect(m_maxResults, &QSpinBox::valueChanged, this, markChanged);
 }
 
@@ -77,6 +83,7 @@ void NavidromeConfig::load()
     const QSignalBlocker blockPassword(m_password);
     const QSignalBlocker blockTriggerWord(m_triggerWord);
     const QSignalBlocker blockPlayerCommand(m_playerCommand);
+    const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
     m_serverUrl->setText(group.readEntry("ServerUrl", QString()));
@@ -84,6 +91,7 @@ void NavidromeConfig::load()
     m_password->setText(group.readEntry("Password", QString()));
     m_triggerWord->setText(group.readEntry("TriggerWord", QString::fromLatin1(DefaultTriggerWord)));
     m_playerCommand->setText(group.readEntry("PlayerCommand", QString()));
+    m_scrobble->setChecked(group.readEntry("Scrobble", true));
     m_maxResults->setValue(group.readEntry("MaxResults", DefaultMaxResults));
 }
 
@@ -95,6 +103,7 @@ void NavidromeConfig::save()
     group.writeEntry("Password", m_password->text());
     group.writeEntry("TriggerWord", m_triggerWord->text().trimmed().toLower());
     group.writeEntry("PlayerCommand", m_playerCommand->text().trimmed());
+    group.writeEntry("Scrobble", m_scrobble->isChecked());
     group.writeEntry("MaxResults", m_maxResults->value());
     if (auto *cfg = group.config()) {
         cfg->syncNow();
@@ -108,6 +117,7 @@ void NavidromeConfig::defaults()
     const QSignalBlocker blockPassword(m_password);
     const QSignalBlocker blockTriggerWord(m_triggerWord);
     const QSignalBlocker blockPlayerCommand(m_playerCommand);
+    const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
     m_serverUrl->clear();
@@ -115,6 +125,7 @@ void NavidromeConfig::defaults()
     m_password->clear();
     m_triggerWord->setText(QString::fromLatin1(DefaultTriggerWord));
     m_playerCommand->clear();
+    m_scrobble->setChecked(true);
     m_maxResults->setValue(DefaultMaxResults);
 }
 

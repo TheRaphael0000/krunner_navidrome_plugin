@@ -2,6 +2,7 @@
 
 #include <KCModule>
 
+class QCheckBox;
 class QLineEdit;
 class QSpinBox;
 class KConfigGroup;
@@ -30,5 +31,6 @@ private:
     QLineEdit *m_password = nullptr;
     QLineEdit *m_triggerWord = nullptr;
     QLineEdit *m_playerCommand = nullptr;
+    QCheckBox *m_scrobble = nullptr;
     QSpinBox *m_maxResults = nullptr;
 };
