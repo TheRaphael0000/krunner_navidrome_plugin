@@ -1,0 +1,18 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Raphael"
+            }
+        ],
+        "Description": "Search and play songs from your Navidrome server",
+        "EnabledByDefault": true,
+        "Icon": "audio-x-generic",
+        "License": "MIT",
+        "Name": "Navidrome",
+        "Version": "0.1.0",
+        "Website": "https://www.navidrome.org"
+    },
+    "X-KDE-ConfigModule": "kf6/krunner/kcms/kcm_krunner_navidrome",
+    "X-Plasma-Runner-Unique-Results": true
+}

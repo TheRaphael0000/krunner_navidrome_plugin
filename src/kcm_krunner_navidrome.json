@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Raphael"
+            }
+        ],
+        "Description": "Configure the Navidrome KRunner plugin",
+        "Icon": "audio-x-generic",
+        "License": "MIT",
+        "Name": "Navidrome",
+        "Version": "0.1.0"
+    }
+}
