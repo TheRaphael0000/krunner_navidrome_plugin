@@ -72,7 +72,7 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     m_scrobble->setChecked(true);
     layout->addRow(QString(), m_scrobble);
 
-    m_radioEnabled = new QCheckBox(i18n("Song radio: append similar songs near the end (mpv only)"), widget());
+    m_radioEnabled = new QCheckBox(i18n("Song radio: append similar songs when the last song starts (mpv only)"), widget());
     m_radioEnabled->setChecked(true);
     layout->addRow(QString(), m_radioEnabled);
 

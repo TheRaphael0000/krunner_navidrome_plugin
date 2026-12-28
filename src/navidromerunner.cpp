@@ -540,9 +540,8 @@ void MpvScrobbler::maybeRequestRadio()
     if (m_playlistCount <= 0 || m_playlistPos != m_playlistCount - 1 || m_duration <= 0) {
         return;
     }
-    if (m_duration - m_position > 15.0) {
-        return;
-    }
+    // Fire as soon as the last song has loaded (its duration is known),
+    // rather than waiting until shortly before it ends.
     m_radioRequested = true;
     fetchSimilarSongs(m_currentSongId);
 }

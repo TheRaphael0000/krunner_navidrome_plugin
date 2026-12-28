@@ -97,7 +97,7 @@ private:
         QString triggerWord = QStringLiteral("music");
         QString playerCommand; // empty = system default player; may include args, e.g. "mpv --replaygain=album"
         bool scrobble = true; // mpv only: report playback (now playing + scrobble) via reportPlayback.view
-        bool radioEnabled = true; // mpv only: append similar songs near playlist end
+        bool radioEnabled = true; // mpv only: append similar songs as soon as the last song starts
         int radioCount = 10; // songs appended per radio batch (0 disables)
         int maxResults = 10;
         QString salt; // per-reload salt for Subsonic token auth
