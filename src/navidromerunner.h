@@ -30,7 +30,7 @@ private:
         QString username;
         QString password;
         QString triggerWord = QStringLiteral("music");
-        QString playerCommand; // empty = use the system default player
+        QString playerCommand; // empty = system default player; may include args, e.g. "mpv --replaygain=album"
         int maxResults = 10;
         QString salt; // per-reload salt for Subsonic token auth
         QString token; // md5(password + salt)

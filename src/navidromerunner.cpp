@@ -335,8 +335,14 @@ void NavidromeRunner::launchUrls(const QStringList &urls)
     }
 
     if (!m_config.playerCommand.isEmpty()) {
-        // Multiple URLs are played back to back as a playlist (e.g. mpv).
-        QProcess::startDetached(m_config.playerCommand, urls);
+        // The player command may include arguments (e.g. "mpv --replaygain=album");
+        // stream URLs are appended last. Multiple URLs play back to back as a playlist.
+        QStringList args = QProcess::splitCommand(m_config.playerCommand);
+        if (!args.isEmpty()) {
+            const QString program = args.takeFirst();
+            args += urls;
+            QProcess::startDetached(program, args);
+        }
         return;
     }
 

@@ -42,7 +42,7 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     layout->addRow(i18n("Trigger word:"), m_triggerWord);
 
     m_playerCommand = new QLineEdit(widget());
-    m_playerCommand->setPlaceholderText(i18n("System default (e.g. mpv)"));
+    m_playerCommand->setPlaceholderText(i18n("System default (e.g. mpv --replaygain=album)"));
     layout->addRow(i18n("Player command:"), m_playerCommand);
 
     m_maxResults = new QSpinBox(widget());
