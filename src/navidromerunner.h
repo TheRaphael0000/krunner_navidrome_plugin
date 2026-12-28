@@ -145,6 +145,9 @@ private:
     // Fetches all songs of an artist (getArtist.view albums, then each
     // album's tracks) and plays/copies them.
     void fetchAndPlayArtist(const QString &artistId, bool copyOnly, bool radio = false, const QString &radioSeedId = {});
+    // Radio activation: plays songs similar to the seed entity directly
+    // (getSimilarSongs.view), instead of the entity's own tracks.
+    void fetchSimilarAndPlay(const QString &seedId, bool copyOnly);
 
     // Downloads missing cover images for matches (parallel, cache-aware)
     // and applies them as match icons where available.
