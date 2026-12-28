@@ -1,10 +1,14 @@
 #include "navidromeconfig.h"
 
 #include <QCheckBox>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QLineEdit>
+#include <QRadioButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QVBoxLayout>
+#include <QWidget>
 
 #include <KConfigGroup>
 #include <KLocalizedString>
@@ -42,8 +46,25 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     m_triggerWord->setPlaceholderText(QString::fromLatin1(DefaultTriggerWord));
     layout->addRow(i18n("Trigger word:"), m_triggerWord);
 
+    auto *playerWidget = new QWidget(widget());
+    auto *playerLayout = new QVBoxLayout(playerWidget);
+    playerLayout->setContentsMargins({});
+    m_playerDefault = new QRadioButton(i18n("System default"), playerWidget);
+    m_playerMpv = new QRadioButton(QStringLiteral("mpv --replaygain=album"), playerWidget);
+    m_playerVlc = new QRadioButton(QStringLiteral("VLC"), playerWidget);
+    m_playerCliamp = new QRadioButton(QStringLiteral("cliamp"), playerWidget);
+    m_playerCustom = new QRadioButton(i18n("Custom command"), playerWidget);
+    m_playerDefault->setChecked(true);
+    playerLayout->addWidget(m_playerDefault);
+    playerLayout->addWidget(m_playerMpv);
+    playerLayout->addWidget(m_playerVlc);
+    playerLayout->addWidget(m_playerCliamp);
+    playerLayout->addWidget(m_playerCustom);
+    layout->addRow(i18n("Player:"), playerWidget);
+
     m_playerCommand = new QLineEdit(widget());
-    m_playerCommand->setPlaceholderText(i18n("System default (e.g. mpv --replaygain=album)"));
+    m_playerCommand->setPlaceholderText(i18n("Command (stream URLs are appended)"));
+    m_playerCommand->setEnabled(false);
     layout->addRow(i18n("Player command:"), m_playerCommand);
 
     m_maxResults = new QSpinBox(widget());
@@ -63,6 +84,28 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     connect(m_password, &QLineEdit::textChanged, this, markChanged);
     connect(m_triggerWord, &QLineEdit::textChanged, this, markChanged);
     connect(m_playerCommand, &QLineEdit::textChanged, this, markChanged);
+    // Preset radios fill (and lock) the command; Custom unlocks it for editing.
+    const auto selectPreset = [this](QRadioButton *radio, const QString &command) {
+        connect(radio, &QRadioButton::toggled, this, [this, command](bool checked) {
+            if (!checked) {
+                return;
+            }
+            const QSignalBlocker block(m_playerCommand);
+            m_playerCommand->setText(command);
+            m_playerCommand->setEnabled(false);
+            markAsChanged();
+        });
+    };
+    selectPreset(m_playerDefault, QString());
+    selectPreset(m_playerMpv, QStringLiteral("mpv --replaygain=album"));
+    selectPreset(m_playerVlc, QStringLiteral("vlc"));
+    selectPreset(m_playerCliamp, QStringLiteral("cliamp"));
+    connect(m_playerCustom, &QRadioButton::toggled, this, [this](bool checked) {
+        if (checked) {
+            m_playerCommand->setEnabled(true);
+            markAsChanged();
+        }
+    });
     connect(m_scrobble, &QCheckBox::toggled, this, markChanged);
     connect(m_maxResults, &QSpinBox::valueChanged, this, markChanged);
 }
@@ -83,6 +126,11 @@ void NavidromeConfig::load()
     const QSignalBlocker blockPassword(m_password);
     const QSignalBlocker blockTriggerWord(m_triggerWord);
     const QSignalBlocker blockPlayerCommand(m_playerCommand);
+    const QSignalBlocker blockPlayerDefault(m_playerDefault);
+    const QSignalBlocker blockPlayerMpv(m_playerMpv);
+    const QSignalBlocker blockPlayerVlc(m_playerVlc);
+    const QSignalBlocker blockPlayerCliamp(m_playerCliamp);
+    const QSignalBlocker blockPlayerCustom(m_playerCustom);
     const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
@@ -90,7 +138,22 @@ void NavidromeConfig::load()
     m_username->setText(group.readEntry("Username", QString()));
     m_password->setText(group.readEntry("Password", QString()));
     m_triggerWord->setText(group.readEntry("TriggerWord", QString::fromLatin1(DefaultTriggerWord)));
-    m_playerCommand->setText(group.readEntry("PlayerCommand", QString()));
+
+    const QString playerCommand = group.readEntry("PlayerCommand", QString());
+    const QString program = QFileInfo(playerCommand.section(QLatin1Char(' '), 0, 0)).fileName().toLower();
+    if (playerCommand.isEmpty()) {
+        m_playerDefault->setChecked(true);
+    } else if (program == QLatin1String("mpv")) {
+        m_playerMpv->setChecked(true);
+    } else if (program == QLatin1String("vlc")) {
+        m_playerVlc->setChecked(true);
+    } else if (program == QLatin1String("cliamp")) {
+        m_playerCliamp->setChecked(true);
+    } else {
+        m_playerCustom->setChecked(true);
+    }
+    m_playerCommand->setText(playerCommand);
+    m_playerCommand->setEnabled(m_playerCustom->isChecked());
     m_scrobble->setChecked(group.readEntry("Scrobble", true));
     m_maxResults->setValue(group.readEntry("MaxResults", DefaultMaxResults));
 }
@@ -117,6 +180,11 @@ void NavidromeConfig::defaults()
     const QSignalBlocker blockPassword(m_password);
     const QSignalBlocker blockTriggerWord(m_triggerWord);
     const QSignalBlocker blockPlayerCommand(m_playerCommand);
+    const QSignalBlocker blockPlayerDefault(m_playerDefault);
+    const QSignalBlocker blockPlayerMpv(m_playerMpv);
+    const QSignalBlocker blockPlayerVlc(m_playerVlc);
+    const QSignalBlocker blockPlayerCliamp(m_playerCliamp);
+    const QSignalBlocker blockPlayerCustom(m_playerCustom);
     const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
@@ -124,7 +192,9 @@ void NavidromeConfig::defaults()
     m_username->clear();
     m_password->clear();
     m_triggerWord->setText(QString::fromLatin1(DefaultTriggerWord));
+    m_playerDefault->setChecked(true);
     m_playerCommand->clear();
+    m_playerCommand->setEnabled(false);
     m_scrobble->setChecked(true);
     m_maxResults->setValue(DefaultMaxResults);
 }
