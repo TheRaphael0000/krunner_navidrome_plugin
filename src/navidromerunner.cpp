@@ -447,6 +447,9 @@ void NavidromeRunner::applyCoverArt(QList<KRunner::QueryMatch> &matches, const Q
         }
         if (!image.isNull()) {
             matches[i].setIcon(QIcon(QPixmap::fromImage(image)));
+            // KRunner's results model prefers iconName over icon when both
+            // are set, so clear the thematic fallback name for covers.
+            matches[i].setIconName({});
         }
     }
 }

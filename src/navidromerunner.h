@@ -19,9 +19,9 @@ struct NavidromeTrack {
     QString title;
     QString artist;
     int duration = -1; // seconds, -1 = unknown
-    QString songId;
-    QString albumId;
-    QString artistId;
+    QString songId{};
+    QString albumId{};
+    QString artistId{};
 };
 
 /**
