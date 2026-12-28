@@ -18,6 +18,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUuid>
 #include <QUrlQuery>
@@ -540,6 +541,11 @@ void NavidromeRunner::launchUrls(const QStringList &urls)
                 return;
             }
             args += urls;
+            // TUI players (cliamp) refuse to start without a terminal.
+            if (QFileInfo(program).fileName().compare(QStringLiteral("cliamp"), Qt::CaseInsensitive) == 0) {
+                launchInTerminal(program, args);
+                return;
+            }
             QProcess::startDetached(program, args);
         }
         return;
@@ -580,6 +586,36 @@ void NavidromeRunner::launchMpv(const QString &program, QStringList args)
     auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt);
     scrobbler->start(process, ipcPath);
     process->start(program, args);
+}
+
+void NavidromeRunner::launchInTerminal(const QString &program, const QStringList &args)
+{
+    // Terminal emulators differ in how they take the child command: most use
+    // "-e <cmd>", kitty takes it directly, wezterm needs "start --".
+    const struct {
+        const char *name;
+        QStringList separator;
+    } terminals[] = {
+        {"konsole", {QStringLiteral("-e")}},
+        {"kitty", {}},
+        {"alacritty", {QStringLiteral("-e")}},
+        {"foot", {QStringLiteral("-e")}},
+        {"wezterm", {QStringLiteral("start"), QStringLiteral("--")}},
+        {"xterm", {QStringLiteral("-e")}},
+    };
+    for (const auto &terminal : terminals) {
+        const QString path = QStandardPaths::findExecutable(QString::fromLatin1(terminal.name));
+        if (path.isEmpty()) {
+            continue;
+        }
+        QStringList termArgs = terminal.separator;
+        termArgs << program << args;
+        if (QProcess::startDetached(path, termArgs)) {
+            return;
+        }
+    }
+    qWarning() << "Navidrome: no terminal emulator found to launch" << program << "- cliamp needs a TTY";
+    QProcess::startDetached(program, args);
 }
 
 void NavidromeRunner::fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly)
