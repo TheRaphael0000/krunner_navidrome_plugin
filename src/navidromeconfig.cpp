@@ -81,6 +81,10 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     m_radioCount->setValue(10);
     layout->addRow(i18n("Radio songs to append:"), m_radioCount);
 
+    m_coverArt = new QCheckBox(i18n("Cover art icons"), widget());
+    m_coverArt->setChecked(true);
+    layout->addRow(QString(), m_coverArt);
+
     const auto markChanged = [this]() {
         markAsChanged();
     };
@@ -115,6 +119,7 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
         markAsChanged();
     });
     connect(m_radioCount, &QSpinBox::valueChanged, this, markChanged);
+    connect(m_coverArt, &QCheckBox::toggled, this, markChanged);
     connect(m_maxResults, &QSpinBox::valueChanged, this, markChanged);
 }
 
@@ -140,6 +145,7 @@ void NavidromeConfig::load()
     const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockRadioEnabled(m_radioEnabled);
     const QSignalBlocker blockRadioCount(m_radioCount);
+    const QSignalBlocker blockCoverArt(m_coverArt);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
     m_serverUrl->setText(group.readEntry("ServerUrl", QString()));
@@ -162,6 +168,7 @@ void NavidromeConfig::load()
     m_radioEnabled->setChecked(group.readEntry("RadioEnabled", true));
     m_radioCount->setValue(group.readEntry("RadioCount", 10));
     m_radioCount->setEnabled(m_radioEnabled->isChecked());
+    m_coverArt->setChecked(group.readEntry("CoverArtEnabled", true));
     m_maxResults->setValue(group.readEntry("MaxResults", DefaultMaxResults));
 }
 
@@ -176,6 +183,7 @@ void NavidromeConfig::save()
     group.writeEntry("Scrobble", m_scrobble->isChecked());
     group.writeEntry("RadioEnabled", m_radioEnabled->isChecked());
     group.writeEntry("RadioCount", m_radioCount->value());
+    group.writeEntry("CoverArtEnabled", m_coverArt->isChecked());
     group.writeEntry("MaxResults", m_maxResults->value());
     if (auto *cfg = group.config()) {
         cfg->syncNow();
@@ -195,6 +203,7 @@ void NavidromeConfig::defaults()
     const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockRadioEnabled(m_radioEnabled);
     const QSignalBlocker blockRadioCount(m_radioCount);
+    const QSignalBlocker blockCoverArt(m_coverArt);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
     m_serverUrl->clear();
@@ -208,6 +217,7 @@ void NavidromeConfig::defaults()
     m_radioEnabled->setChecked(true);
     m_radioCount->setValue(10);
     m_radioCount->setEnabled(true);
+    m_coverArt->setChecked(true);
     m_maxResults->setValue(DefaultMaxResults);
 }
 

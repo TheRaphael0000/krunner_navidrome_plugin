@@ -37,6 +37,7 @@ private:
     QRadioButton *m_playerCustom = nullptr;
     QCheckBox *m_scrobble = nullptr;
     QCheckBox *m_radioEnabled = nullptr;
+    QCheckBox *m_coverArt = nullptr;
     QSpinBox *m_radioCount = nullptr;
     QSpinBox *m_maxResults = nullptr;
 };

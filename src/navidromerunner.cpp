@@ -110,6 +110,7 @@ void NavidromeRunner::reloadConfiguration()
     m_config.scrobble = group.readEntry("Scrobble", true);
     m_config.radioEnabled = group.readEntry("RadioEnabled", true);
     m_config.radioCount = qBound(0, group.readEntry("RadioCount", 10), 50);
+    m_config.coverArtEnabled = group.readEntry("CoverArtEnabled", true);
     m_config.maxResults = qBound(1, group.readEntry("MaxResults", 10), 50);
 
     // Subsonic token auth: token = md5(password + salt). A fresh salt per
@@ -368,7 +369,9 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
     }
 
     if (!matches.isEmpty() && context.isValid()) {
-        applyCoverArt(matches, coverArtIds, context);
+        if (m_config.coverArtEnabled) {
+            applyCoverArt(matches, coverArtIds, context);
+        }
         context.addMatches(matches);
     }
 }
