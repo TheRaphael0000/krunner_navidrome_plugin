@@ -72,6 +72,15 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     m_scrobble->setChecked(true);
     layout->addRow(QString(), m_scrobble);
 
+    m_radioEnabled = new QCheckBox(i18n("Song radio: append similar songs near the end (mpv only)"), widget());
+    m_radioEnabled->setChecked(true);
+    layout->addRow(QString(), m_radioEnabled);
+
+    m_radioCount = new QSpinBox(widget());
+    m_radioCount->setRange(0, 50);
+    m_radioCount->setValue(10);
+    layout->addRow(i18n("Radio songs to append:"), m_radioCount);
+
     const auto markChanged = [this]() {
         markAsChanged();
     };
@@ -101,6 +110,11 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
         }
     });
     connect(m_scrobble, &QCheckBox::toggled, this, markChanged);
+    connect(m_radioEnabled, &QCheckBox::toggled, this, [this](bool checked) {
+        m_radioCount->setEnabled(checked);
+        markAsChanged();
+    });
+    connect(m_radioCount, &QSpinBox::valueChanged, this, markChanged);
     connect(m_maxResults, &QSpinBox::valueChanged, this, markChanged);
 }
 
@@ -124,6 +138,8 @@ void NavidromeConfig::load()
     const QSignalBlocker blockPlayerMpv(m_playerMpv);
     const QSignalBlocker blockPlayerCustom(m_playerCustom);
     const QSignalBlocker blockScrobble(m_scrobble);
+    const QSignalBlocker blockRadioEnabled(m_radioEnabled);
+    const QSignalBlocker blockRadioCount(m_radioCount);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
     m_serverUrl->setText(group.readEntry("ServerUrl", QString()));
@@ -143,6 +159,9 @@ void NavidromeConfig::load()
     m_playerCommand->setText(playerCommand);
     m_playerCommand->setEnabled(m_playerCustom->isChecked());
     m_scrobble->setChecked(group.readEntry("Scrobble", true));
+    m_radioEnabled->setChecked(group.readEntry("RadioEnabled", true));
+    m_radioCount->setValue(group.readEntry("RadioCount", 10));
+    m_radioCount->setEnabled(m_radioEnabled->isChecked());
     m_maxResults->setValue(group.readEntry("MaxResults", DefaultMaxResults));
 }
 
@@ -155,6 +174,8 @@ void NavidromeConfig::save()
     group.writeEntry("TriggerWord", m_triggerWord->text().trimmed().toLower());
     group.writeEntry("PlayerCommand", m_playerCommand->text().trimmed());
     group.writeEntry("Scrobble", m_scrobble->isChecked());
+    group.writeEntry("RadioEnabled", m_radioEnabled->isChecked());
+    group.writeEntry("RadioCount", m_radioCount->value());
     group.writeEntry("MaxResults", m_maxResults->value());
     if (auto *cfg = group.config()) {
         cfg->syncNow();
@@ -172,6 +193,8 @@ void NavidromeConfig::defaults()
     const QSignalBlocker blockPlayerMpv(m_playerMpv);
     const QSignalBlocker blockPlayerCustom(m_playerCustom);
     const QSignalBlocker blockScrobble(m_scrobble);
+    const QSignalBlocker blockRadioEnabled(m_radioEnabled);
+    const QSignalBlocker blockRadioCount(m_radioCount);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
     m_serverUrl->clear();
@@ -182,6 +205,9 @@ void NavidromeConfig::defaults()
     m_playerCommand->clear();
     m_playerCommand->setEnabled(false);
     m_scrobble->setChecked(true);
+    m_radioEnabled->setChecked(true);
+    m_radioCount->setValue(10);
+    m_radioCount->setEnabled(true);
     m_maxResults->setValue(DefaultMaxResults);
 }
 

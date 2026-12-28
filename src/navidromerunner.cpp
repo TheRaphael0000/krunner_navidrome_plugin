@@ -80,6 +80,8 @@ void NavidromeRunner::reloadConfiguration()
     }
     m_config.playerCommand = group.readEntry("PlayerCommand", QString()).trimmed();
     m_config.scrobble = group.readEntry("Scrobble", true);
+    m_config.radioEnabled = group.readEntry("RadioEnabled", true);
+    m_config.radioCount = qBound(0, group.readEntry("RadioCount", 10), 50);
     m_config.maxResults = qBound(1, group.readEntry("MaxResults", 10), 50);
 
     // Subsonic token auth: token = md5(password + salt). A fresh salt per
@@ -332,12 +334,15 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
     }
 }
 
-MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, QObject *parent)
+MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, QObject *parent)
     : QObject(parent)
     , m_baseUrl(std::move(baseUrl))
     , m_username(std::move(username))
     , m_token(std::move(token))
     , m_salt(std::move(salt))
+    , m_reportingEnabled(reportingEnabled)
+    , m_radioEnabled(radioEnabled)
+    , m_radioCount(radioCount)
 {
     m_network = new QNetworkAccessManager(this);
 }
@@ -396,7 +401,9 @@ void MpvScrobbler::sendObserve()
     m_socket->write("{\"command\": [\"observe_property\", 1, \"path\"]}\n"
                     "{\"command\": [\"observe_property\", 2, \"playback-time\"]}\n"
                     "{\"command\": [\"observe_property\", 3, \"duration\"]}\n"
-                    "{\"command\": [\"observe_property\", 4, \"pause\"]}\n");
+                    "{\"command\": [\"observe_property\", 4, \"pause\"]}\n"
+                    "{\"command\": [\"observe_property\", 5, \"playlist-pos\"]}\n"
+                    "{\"command\": [\"observe_property\", 6, \"playlist-count\"]}\n");
     m_socket->flush();
 }
 
@@ -429,8 +436,16 @@ void MpvScrobbler::onSocketReadyRead()
             } else if (id == 2) {
                 m_position = event.value(QStringLiteral("data")).toDouble();
                 m_maxPosition = qMax(m_maxPosition, m_position);
+                maybeRequestRadio();
             } else if (id == 3) {
                 m_duration = event.value(QStringLiteral("data")).toDouble();
+                maybeRequestRadio();
+            } else if (id == 5) {
+                m_playlistPos = event.value(QStringLiteral("data")).toInt();
+                maybeRequestRadio();
+            } else if (id == 6) {
+                m_playlistCount = event.value(QStringLiteral("data")).toInt();
+                maybeRequestRadio();
             } else if (id == 4) {
                 const bool paused = event.value(QStringLiteral("data")).toBool();
                 if (paused != m_paused) {
@@ -479,6 +494,7 @@ void MpvScrobbler::beginTrack(const QString &songId)
     m_duration = 0;
     m_paused = false;
     m_stoppedSent = false;
+    m_radioRequested = false;
     if (!songId.isEmpty()) {
         sendReport(QStringLiteral("playing"), 0);
     }
@@ -489,9 +505,89 @@ QString MpvScrobbler::songIdFromPath(const QString &path) const
     return QUrlQuery(QUrl(path).query()).queryItemValue(QStringLiteral("id"));
 }
 
+QUrl MpvScrobbler::restUrl(const QString &endpoint, const QList<QPair<QString, QString>> &extraParams) const
+{
+    QUrl url(QStringLiteral("%1/rest/%2").arg(m_baseUrl, endpoint));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("u"), m_username);
+    query.addQueryItem(QStringLiteral("t"), m_token);
+    query.addQueryItem(QStringLiteral("s"), m_salt);
+    query.addQueryItem(QStringLiteral("v"), QStringLiteral("1.16.1"));
+    query.addQueryItem(QStringLiteral("c"), QStringLiteral("krunner-navidrome"));
+    query.addQueryItem(QStringLiteral("f"), QStringLiteral("json"));
+    for (const auto &[key, value] : extraParams) {
+        query.addQueryItem(key, value);
+    }
+    url.setQuery(query);
+    return url;
+}
+
+QString MpvScrobbler::streamUrlForId(const QString &songId) const
+{
+    QUrl url = restUrl(QStringLiteral("stream.view"), {{QStringLiteral("id"), songId}});
+    // stream.view must not get f=json; restUrl adds it, so rebuild without.
+    QUrlQuery query(url.query());
+    query.removeQueryItem(QStringLiteral("f"));
+    url.setQuery(query);
+    return url.toString();
+}
+
+void MpvScrobbler::maybeRequestRadio()
+{
+    if (!m_radioEnabled || m_radioCount <= 0 || m_radioRequested || m_radioFetchInFlight || m_currentSongId.isEmpty()) {
+        return;
+    }
+    if (m_playlistCount <= 0 || m_playlistPos != m_playlistCount - 1 || m_duration <= 0) {
+        return;
+    }
+    if (m_duration - m_position > 15.0) {
+        return;
+    }
+    m_radioRequested = true;
+    fetchSimilarSongs(m_currentSongId);
+}
+
+void MpvScrobbler::fetchSimilarSongs(const QString &seedSongId)
+{
+    m_radioFetchInFlight = true;
+    const QUrl url = restUrl(QStringLiteral("getSimilarSongs.view"),
+                             {{QStringLiteral("id"), seedSongId}, {QStringLiteral("count"), QString::number(m_radioCount)}});
+    QNetworkRequest request(url);
+    request.setTransferTimeout(5000);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
+    QNetworkReply *reply = m_network->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        m_radioFetchInFlight = false;
+        QStringList urls;
+        if (reply->error() != QNetworkReply::NoError) {
+            qWarning() << "Navidrome song radio request failed:" << reply->errorString();
+        } else {
+            const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
+            const QJsonObject root = document.object().value(QStringLiteral("subsonic-response")).toObject();
+            const QJsonArray songs = root.value(QStringLiteral("similarSongs")).toObject().value(QStringLiteral("song")).toArray();
+            for (const QJsonValue &value : songs) {
+                const QString id = value.toObject().value(QStringLiteral("id")).toString();
+                if (!id.isEmpty()) {
+                    urls << streamUrlForId(id);
+                }
+            }
+        }
+        reply->deleteLater();
+
+        if (urls.isEmpty() || !m_socket || m_socket->state() != QLocalSocket::ConnectedState) {
+            return;
+        }
+        for (const QString &url : urls) {
+            const QJsonObject command{{QStringLiteral("command"), QJsonArray{QStringLiteral("loadfile"), url, QStringLiteral("append")}}};
+            m_socket->write(QJsonDocument(command).toJson(QJsonDocument::Compact) + '\n');
+        }
+        m_socket->flush();
+    });
+}
+
 void MpvScrobbler::sendReport(const QString &state, qint64 positionMs)
 {
-    if (m_currentSongId.isEmpty() || m_baseUrl.isEmpty()) {
+    if (!m_reportingEnabled || m_currentSongId.isEmpty() || m_baseUrl.isEmpty()) {
         return;
     }
     QUrl url(QStringLiteral("%1/rest/reportPlayback.view").arg(m_baseUrl));
@@ -534,7 +630,7 @@ void NavidromeRunner::launchUrls(const QStringList &urls)
         if (!args.isEmpty()) {
             const QString program = args.takeFirst();
             const bool isMpv = QFileInfo(program).fileName().compare(QStringLiteral("mpv"), Qt::CaseInsensitive) == 0;
-            if (isMpv && m_config.scrobble && m_config.isConfigured()) {
+            if (isMpv && m_config.isConfigured() && (m_config.scrobble || m_config.radioEnabled)) {
                 args += urls;
                 launchMpv(program, args);
                 return;
@@ -577,7 +673,7 @@ void NavidromeRunner::launchMpv(const QString &program, QStringList args)
     }
 
     auto *process = new QProcess();
-    auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt);
+    auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt, m_config.scrobble, m_config.radioEnabled, m_config.radioCount);
     scrobbler->start(process, ipcPath);
     process->start(program, args);
 }

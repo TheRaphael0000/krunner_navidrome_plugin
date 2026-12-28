@@ -24,7 +24,7 @@ class MpvScrobbler : public QObject
     Q_OBJECT
 
 public:
-    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, QObject *parent = nullptr);
+    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, QObject *parent = nullptr);
 
     void start(QProcess *process, const QString &socketPath);
 
@@ -36,6 +36,10 @@ private Q_SLOTS:
 private:
     void sendObserve();
     void sendReport(const QString &state, qint64 positionMs);
+    void maybeRequestRadio();
+    void fetchSimilarSongs(const QString &seedSongId);
+    QUrl restUrl(const QString &endpoint, const QList<QPair<QString, QString>> &extraParams) const;
+    QString streamUrlForId(const QString &songId) const;
     void finishCurrentTrack();
     void beginTrack(const QString &songId);
     QString songIdFromPath(const QString &path) const;
@@ -57,6 +61,13 @@ private:
     double m_duration = 0;
     bool m_paused = false;
     bool m_stoppedSent = false;
+    bool m_reportingEnabled = true;
+    bool m_radioEnabled = false;
+    int m_radioCount = 0;
+    int m_playlistPos = -1;
+    int m_playlistCount = 0;
+    bool m_radioRequested = false;
+    bool m_radioFetchInFlight = false;
 };
 
 /**
@@ -86,6 +97,8 @@ private:
         QString triggerWord = QStringLiteral("music");
         QString playerCommand; // empty = system default player; may include args, e.g. "mpv --replaygain=album"
         bool scrobble = true; // mpv only: report playback (now playing + scrobble) via reportPlayback.view
+        bool radioEnabled = true; // mpv only: append similar songs near playlist end
+        int radioCount = 10; // songs appended per radio batch (0 disables)
         int maxResults = 10;
         QString salt; // per-reload salt for Subsonic token auth
         QString token; // md5(password + salt)
