@@ -31,14 +31,17 @@ METADATA_FILES = [
 DEFAULT_REPO = "TheRaphael0000/krunner_navidrome_plugin"
 
 
-def fetch_contributors(repo):
-    contributors = []
-    url = f"https://api.github.com/repos/{repo}/contributors?per_page=100"
+def _api_headers():
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "krunner-navidrome-contributors"}
     token = os.environ.get("GITHUB_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    return headers
 
+
+def _get_pages(url, repo):
+    headers = _api_headers()
+    items = []
     while url:
         request = urllib.request.Request(url, headers=headers)
         try:
@@ -51,14 +54,32 @@ def fetch_contributors(repo):
         except urllib.error.URLError as e:
             sys.exit(f"error: could not reach GitHub API: {e.reason}")
 
-        contributors.extend(page)
+        items.extend(page)
         url = None
         for part in link.split(","):
             if 'rel="next"' in part:
                 url = part.split(";")[0].strip().strip("<>")
+    return items
 
+
+def fetch_contributors(repo):
+    contributors = _get_pages(f"https://api.github.com/repos/{repo}/contributors?per_page=100", repo)
     # Bots are not listed as authors; API order is by contributions.
-    return [c for c in contributors if c.get("type") != "Bot"]
+    contributors = [c for c in contributors if c.get("type") != "Bot"]
+    if contributors:
+        return contributors
+    # The contributors endpoint lags behind pushes/history rewrites and can
+    # return [] even though commits are attributed. Fall back to aggregating
+    # the commits API by GitHub login (or author email/name if unlinked).
+    print("contributors endpoint empty, falling back to commits API", file=sys.stderr)
+    counts = {}
+    for commit in _get_pages(f"https://api.github.com/repos/{repo}/commits?per_page=100", repo):
+        author = commit.get("author") or {}
+        if author.get("type") == "Bot" or str(author.get("login", "")).endswith("[bot]"):
+            continue
+        login = author.get("login") or commit["commit"]["author"].get("email") or commit["commit"]["author"].get("name")
+        counts[login] = counts.get(login, 0) + 1
+    return [{"login": login, "contributions": n} for login, n in sorted(counts.items(), key=lambda kv: -kv[1])]
 
 
 def merge_authors(existing, contributors):
