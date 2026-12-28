@@ -19,6 +19,9 @@ struct NavidromeTrack {
     QString title;
     QString artist;
     int duration = -1; // seconds, -1 = unknown
+    QString songId;
+    QString albumId;
+    QString artistId;
 };
 
 /**
@@ -35,9 +38,10 @@ class MpvScrobbler : public QObject
     Q_OBJECT
 
 public:
-    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, QObject *parent = nullptr);
+    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, QObject *parent = nullptr);
 
     void start(QProcess *process, const QString &socketPath);
+    void registerTracks(const QList<NavidromeTrack> &tracks);
 
 private Q_SLOTS:
     void tryConnect();
@@ -49,6 +53,7 @@ private:
     void sendReport(const QString &state, qint64 positionMs);
     void maybeRequestRadio();
     void fetchSimilarSongs(const QString &seedSongId);
+    void requestSimilarSongs(const QString &seedId);
     QUrl restUrl(const QString &endpoint, const QList<QPair<QString, QString>> &extraParams) const;
     QString streamUrlForId(const QString &songId) const;
     void finishCurrentTrack();
@@ -75,6 +80,8 @@ private:
     bool m_reportingEnabled = true;
     bool m_radioEnabled = false;
     int m_radioCount = 0;
+    int m_radioSeedType = 0; // 0 = song, 1 = album, 2 = artist
+    QHash<QString, QPair<QString, QString>> m_songIds; // songId -> {albumId, artistId}
     int m_playlistPos = -1;
     int m_playlistCount = 0;
     bool m_radioRequested = false;
@@ -111,6 +118,7 @@ private:
         bool radioEnabled = true; // mpv only: append similar songs as soon as the last song starts
         bool coverArtEnabled = true; // download cover art for match icons
         int radioCount = 10; // songs appended per radio batch (0 disables)
+        int radioSeedType = 0; // 0 = song, 1 = album, 2 = artist
         int maxResults = 10;
         QString salt; // per-reload salt for Subsonic token auth
         QString token; // md5(password + salt)
@@ -127,7 +135,7 @@ private:
     // Plays tracks (single song or a whole album/playlist).
     void launchUrls(const QList<NavidromeTrack> &tracks);
     // Launches mpv (args already include the URLs) and scrobbles via IPC.
-    void launchMpv(const QString &program, QStringList args);
+    void launchMpv(const QString &program, QStringList args, const QList<NavidromeTrack> &tracks);
     // Fetches an album (getAlbum.view / "album" / "song") or a playlist
     // (getPlaylist.view / "playlist" / "entry") and plays/copies its tracks.
     void fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly);

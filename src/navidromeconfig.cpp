@@ -1,6 +1,7 @@
 #include "navidromeconfig.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QLineEdit>
@@ -81,6 +82,10 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     m_radioCount->setValue(10);
     layout->addRow(i18n("Radio songs to append:"), m_radioCount);
 
+    m_radioSeed = new QComboBox(widget());
+    m_radioSeed->addItems({i18n("Song"), i18n("Album"), i18n("Artist")});
+    layout->addRow(i18n("Song radio seed:"), m_radioSeed);
+
     m_coverArt = new QCheckBox(i18n("Cover art icons"), widget());
     m_coverArt->setChecked(true);
     layout->addRow(QString(), m_coverArt);
@@ -119,6 +124,7 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
         markAsChanged();
     });
     connect(m_radioCount, &QSpinBox::valueChanged, this, markChanged);
+    connect(m_radioSeed, &QComboBox::currentIndexChanged, this, markChanged);
     connect(m_coverArt, &QCheckBox::toggled, this, markChanged);
     connect(m_maxResults, &QSpinBox::valueChanged, this, markChanged);
 }
@@ -145,6 +151,7 @@ void NavidromeConfig::load()
     const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockRadioEnabled(m_radioEnabled);
     const QSignalBlocker blockRadioCount(m_radioCount);
+    const QSignalBlocker blockRadioSeed(m_radioSeed);
     const QSignalBlocker blockCoverArt(m_coverArt);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
@@ -169,6 +176,7 @@ void NavidromeConfig::load()
     m_radioCount->setValue(group.readEntry("RadioCount", 10));
     m_radioCount->setEnabled(m_radioEnabled->isChecked());
     m_coverArt->setChecked(group.readEntry("CoverArtEnabled", true));
+    m_radioSeed->setCurrentIndex(qBound(0, group.readEntry("RadioSeedType", 0), 2));
     m_maxResults->setValue(group.readEntry("MaxResults", DefaultMaxResults));
 }
 
@@ -184,6 +192,7 @@ void NavidromeConfig::save()
     group.writeEntry("RadioEnabled", m_radioEnabled->isChecked());
     group.writeEntry("RadioCount", m_radioCount->value());
     group.writeEntry("CoverArtEnabled", m_coverArt->isChecked());
+    group.writeEntry("RadioSeedType", m_radioSeed->currentIndex());
     group.writeEntry("MaxResults", m_maxResults->value());
     if (auto *cfg = group.config()) {
         cfg->syncNow();
@@ -203,6 +212,7 @@ void NavidromeConfig::defaults()
     const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockRadioEnabled(m_radioEnabled);
     const QSignalBlocker blockRadioCount(m_radioCount);
+    const QSignalBlocker blockRadioSeed(m_radioSeed);
     const QSignalBlocker blockCoverArt(m_coverArt);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
@@ -218,6 +228,7 @@ void NavidromeConfig::defaults()
     m_radioCount->setValue(10);
     m_radioCount->setEnabled(true);
     m_coverArt->setChecked(true);
+    m_radioSeed->setCurrentIndex(0);
     m_maxResults->setValue(DefaultMaxResults);
 }
 
