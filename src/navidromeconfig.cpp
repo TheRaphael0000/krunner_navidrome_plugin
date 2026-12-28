@@ -51,14 +51,10 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     playerLayout->setContentsMargins({});
     m_playerDefault = new QRadioButton(i18n("System default"), playerWidget);
     m_playerMpv = new QRadioButton(QStringLiteral("mpv --replaygain=album"), playerWidget);
-    m_playerVlc = new QRadioButton(QStringLiteral("VLC"), playerWidget);
-    m_playerCliamp = new QRadioButton(QStringLiteral("cliamp"), playerWidget);
     m_playerCustom = new QRadioButton(i18n("Custom command"), playerWidget);
     m_playerDefault->setChecked(true);
     playerLayout->addWidget(m_playerDefault);
     playerLayout->addWidget(m_playerMpv);
-    playerLayout->addWidget(m_playerVlc);
-    playerLayout->addWidget(m_playerCliamp);
     playerLayout->addWidget(m_playerCustom);
     layout->addRow(i18n("Player:"), playerWidget);
 
@@ -98,8 +94,6 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     };
     selectPreset(m_playerDefault, QString());
     selectPreset(m_playerMpv, QStringLiteral("mpv --replaygain=album"));
-    selectPreset(m_playerVlc, QStringLiteral("vlc"));
-    selectPreset(m_playerCliamp, QStringLiteral("cliamp"));
     connect(m_playerCustom, &QRadioButton::toggled, this, [this](bool checked) {
         if (checked) {
             m_playerCommand->setEnabled(true);
@@ -128,8 +122,6 @@ void NavidromeConfig::load()
     const QSignalBlocker blockPlayerCommand(m_playerCommand);
     const QSignalBlocker blockPlayerDefault(m_playerDefault);
     const QSignalBlocker blockPlayerMpv(m_playerMpv);
-    const QSignalBlocker blockPlayerVlc(m_playerVlc);
-    const QSignalBlocker blockPlayerCliamp(m_playerCliamp);
     const QSignalBlocker blockPlayerCustom(m_playerCustom);
     const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockMaxResults(m_maxResults);
@@ -145,10 +137,6 @@ void NavidromeConfig::load()
         m_playerDefault->setChecked(true);
     } else if (program == QLatin1String("mpv")) {
         m_playerMpv->setChecked(true);
-    } else if (program == QLatin1String("vlc")) {
-        m_playerVlc->setChecked(true);
-    } else if (program == QLatin1String("cliamp")) {
-        m_playerCliamp->setChecked(true);
     } else {
         m_playerCustom->setChecked(true);
     }
@@ -182,8 +170,6 @@ void NavidromeConfig::defaults()
     const QSignalBlocker blockPlayerCommand(m_playerCommand);
     const QSignalBlocker blockPlayerDefault(m_playerDefault);
     const QSignalBlocker blockPlayerMpv(m_playerMpv);
-    const QSignalBlocker blockPlayerVlc(m_playerVlc);
-    const QSignalBlocker blockPlayerCliamp(m_playerCliamp);
     const QSignalBlocker blockPlayerCustom(m_playerCustom);
     const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockMaxResults(m_maxResults);

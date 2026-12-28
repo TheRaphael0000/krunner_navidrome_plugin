@@ -103,8 +103,6 @@ private:
     void launchUrls(const QStringList &urls);
     // Launches mpv (args already include the URLs) and scrobbles via IPC.
     void launchMpv(const QString &program, QStringList args);
-    // Launches a TUI player (cliamp) inside a terminal emulator; args already include the URLs.
-    void launchInTerminal(const QString &program, const QStringList &args);
     // Fetches an album (getAlbum.view / "album" / "song") or a playlist
     // (getPlaylist.view / "playlist" / "entry") and plays/copies its tracks.
     void fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly);

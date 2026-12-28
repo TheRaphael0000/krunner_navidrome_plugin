@@ -34,8 +34,6 @@ private:
     QLineEdit *m_playerCommand = nullptr;
     QRadioButton *m_playerDefault = nullptr;
     QRadioButton *m_playerMpv = nullptr;
-    QRadioButton *m_playerVlc = nullptr;
-    QRadioButton *m_playerCliamp = nullptr;
     QRadioButton *m_playerCustom = nullptr;
     QCheckBox *m_scrobble = nullptr;
     QSpinBox *m_maxResults = nullptr;
