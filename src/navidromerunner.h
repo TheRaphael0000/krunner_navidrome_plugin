@@ -10,6 +10,14 @@ class QNetworkAccessManager;
 class QProcess;
 class QTimer;
 
+// One playable track (song match, or an album/playlist/radio entry).
+struct NavidromeTrack {
+    QString url;
+    QString title;
+    QString artist;
+    int duration = -1; // seconds, -1 = unknown
+};
+
 /**
  * Watches one mpv process over its IPC socket and reports playback to
  * Navidrome via reportPlayback.view: "playing" when a track starts, with
@@ -112,8 +120,8 @@ private:
     // Builds "<baseUrl>/rest/<endpoint>" with Subsonic auth parameters.
     QUrl buildRestUrl(const QString &endpoint, const QList<QPair<QString, QString>> &extraParams, bool json) const;
     QString streamUrlForId(const QString &songId) const;
-    // Plays a list of stream URLs (single song or a whole album/playlist).
-    void launchUrls(const QStringList &urls);
+    // Plays tracks (single song or a whole album/playlist).
+    void launchUrls(const QList<NavidromeTrack> &tracks);
     // Launches mpv (args already include the URLs) and scrobbles via IPC.
     void launchMpv(const QString &program, QStringList args);
     // Fetches an album (getAlbum.view / "album" / "song") or a playlist
