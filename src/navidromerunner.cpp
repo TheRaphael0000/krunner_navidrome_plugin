@@ -17,7 +17,10 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QIcon>
+#include <QPixmap>
 #include <QProcess>
+#include <QSet>
 #include <QTimer>
 #include <QUuid>
 #include <QUrlQuery>
@@ -209,8 +212,10 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
     QEventLoop loop;
     QTimer::singleShot(6000, &loop, &QEventLoop::quit);
 
+    QList<KRunner::QueryMatch> matches;
+    QList<QString> coverArtIds; // parallel to matches; empty = keep thematic icon
     QNetworkReply *reply = networkManager.get(request);
-    connect(reply, &QNetworkReply::finished, reply, [this, reply, &context, &loop]() {
+    connect(reply, &QNetworkReply::finished, reply, [this, reply, &matches, &coverArtIds, &loop]() {
         if (reply->error() != QNetworkReply::NoError) {
             qWarning() << "Navidrome search request failed:" << reply->errorString();
             loop.quit();
@@ -230,7 +235,6 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
         const QJsonObject resultObject = root.contains(QStringLiteral("searchResult3")) ? root.value(QStringLiteral("searchResult3")).toObject()
                                                                                        : root.value(QStringLiteral("searchResult2")).toObject();
         const QJsonArray songs = resultObject.value(QStringLiteral("song")).toArray();
-        QList<KRunner::QueryMatch> matches;
         matches.reserve(songs.size());
         qreal relevance = 0.9;
         for (const QJsonValue &value : songs) {
@@ -278,6 +282,7 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
             match.setUrls({QUrl(streamUrl)});
             match.setActions({m_copyAction});
             matches.append(match);
+            coverArtIds.append(song.value(QStringLiteral("coverArt")).toString());
         }
 
         const QJsonArray albums = resultObject.value(QStringLiteral("album")).toArray();
@@ -316,6 +321,7 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
             match.setData(QStringLiteral("album:%1").arg(id));
             match.setActions({m_copyCollectionAction});
             matches.append(match);
+            coverArtIds.append(album.value(QStringLiteral("coverArt")).toString());
         }
 
         const QJsonArray playlists = resultObject.value(QStringLiteral("playlist")).toArray();
@@ -350,17 +356,91 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
             match.setData(QStringLiteral("playlist:%1").arg(id));
             match.setActions({m_copyCollectionAction});
             matches.append(match);
+            coverArtIds.append(playlist.value(QStringLiteral("coverArt")).toString());
         }
 
-        if (context.isValid()) {
-            context.addMatches(matches);
-        }
         loop.quit();
     });
 
     loop.exec();
     if (reply->isRunning()) {
         reply->abort();
+    }
+
+    if (!matches.isEmpty() && context.isValid()) {
+        applyCoverArt(matches, coverArtIds, context);
+        context.addMatches(matches);
+    }
+}
+
+void NavidromeRunner::applyCoverArt(QList<KRunner::QueryMatch> &matches, const QList<QString> &coverArtIds, const KRunner::RunnerContext &context)
+{
+    // Unique cover ids that are not cached yet.
+    QSet<QString> missing;
+    for (const QString &coverId : coverArtIds) {
+        if (coverId.isEmpty()) {
+            continue;
+        }
+        QMutexLocker locker(&m_coverMutex);
+        if (!m_coverCache.contains(coverId)) {
+            missing.insert(coverId);
+        }
+    }
+    // Covers already downloaded last time stay instant across keystrokes.
+
+    if (!missing.isEmpty()) {
+        QNetworkAccessManager networkManager;
+        QEventLoop loop;
+        QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+        QTimer validityTimer;
+        validityTimer.setInterval(100);
+        connect(&validityTimer, &QTimer::timeout, &loop, [&context, &loop]() {
+            if (!context.isValid()) {
+                loop.quit();
+            }
+        });
+        validityTimer.start();
+        int pending = missing.size();
+        for (const QString &coverId : missing) {
+            const QUrl url = buildRestUrl(QStringLiteral("getCoverArt.view"),
+                                          {{QStringLiteral("id"), coverId}, {QStringLiteral("size"), QStringLiteral("96")}},
+                                          false);
+            QNetworkRequest request(url);
+            request.setTransferTimeout(2500);
+            request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
+            QNetworkReply *coverReply = networkManager.get(request);
+            connect(coverReply, &QNetworkReply::finished, coverReply, [this, coverReply, coverId, &loop, &pending]() {
+                if (coverReply->error() == QNetworkReply::NoError) {
+                    const QImage image = QImage::fromData(coverReply->readAll());
+                    if (!image.isNull()) {
+                        QMutexLocker locker(&m_coverMutex);
+                        if (m_coverCache.size() >= 256) {
+                            m_coverCache.clear();
+                        }
+                        m_coverCache.insert(coverId, image);
+                    }
+                }
+                if (--pending <= 0) {
+                    loop.quit();
+                }
+            });
+        }
+        loop.exec();
+    }
+
+    for (int i = 0; i < matches.size() && i < coverArtIds.size(); ++i) {
+        const QString &coverId = coverArtIds.at(i);
+        if (coverId.isEmpty()) {
+            continue;
+        }
+        QImage image;
+        {
+            QMutexLocker locker(&m_coverMutex);
+            image = m_coverCache.value(coverId);
+        }
+        if (!image.isNull()) {
+            matches[i].setIcon(QIcon(QPixmap::fromImage(image)));
+        }
     }
 }
 

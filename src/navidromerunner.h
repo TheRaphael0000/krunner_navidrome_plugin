@@ -3,6 +3,9 @@
 #include <KRunner/AbstractRunner>
 #include <KRunner/Action>
 
+#include <QHash>
+#include <QImage>
+#include <QMutex>
 #include <QUrl>
 
 class QLocalSocket;
@@ -128,7 +131,13 @@ private:
     // (getPlaylist.view / "playlist" / "entry") and plays/copies its tracks.
     void fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly);
 
+    // Downloads missing cover images for matches (parallel, cache-aware)
+    // and applies them as match icons where available.
+    void applyCoverArt(QList<KRunner::QueryMatch> &matches, const QList<QString> &coverArtIds, const KRunner::RunnerContext &context);
+
     KRunner::Action m_copyAction;
     KRunner::Action m_copyCollectionAction;
     Config m_config;
+    QHash<QString, QImage> m_coverCache; // coverArt id -> image, guarded by m_coverMutex
+    QMutex m_coverMutex;
 };
