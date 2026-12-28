@@ -610,20 +610,18 @@ void MpvScrobbler::fetchSimilarSongs(const QString &seedSongId)
         if (tracks.isEmpty() || !m_socket || m_socket->state() != QLocalSocket::ConnectedState) {
             return;
         }
-        // Append a titled .m3u playlist in one loadfile so entries show
-        // "Artist - Title" instead of raw stream URLs.
+        // Append a titled .m3u playlist. loadlist (unlike loadfile) expands
+        // it into entries immediately, so the playlist view shows the
+        // "Artist - Title" entries instead of a single .m3u placeholder.
         const QString m3u = writeM3u(tracks, QDir::temp().filePath(QStringLiteral("krunner-navidrome-radio.m3u")));
-        QStringList targets;
-        if (m3u.isEmpty()) {
-            for (const NavidromeTrack &track : tracks) {
-                targets << track.url;
-            }
-        } else {
-            targets << m3u;
-        }
-        for (const QString &target : targets) {
-            const QJsonObject command{{QStringLiteral("command"), QJsonArray{QStringLiteral("loadfile"), target, QStringLiteral("append")}}};
+        if (!m3u.isEmpty()) {
+            const QJsonObject command{{QStringLiteral("command"), QJsonArray{QStringLiteral("loadlist"), m3u, QStringLiteral("append")}}};
             m_socket->write(QJsonDocument(command).toJson(QJsonDocument::Compact) + '\n');
+        } else {
+            for (const NavidromeTrack &track : tracks) {
+                const QJsonObject command{{QStringLiteral("command"), QJsonArray{QStringLiteral("loadfile"), track.url, QStringLiteral("append")}}};
+                m_socket->write(QJsonDocument(command).toJson(QJsonDocument::Compact) + '\n');
+            }
         }
         m_socket->flush();
     });
