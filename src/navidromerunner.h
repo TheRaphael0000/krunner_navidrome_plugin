@@ -22,6 +22,8 @@ struct NavidromeTrack {
     QString songId{};
     QString albumId{};
     QString artistId{};
+    bool radio = false; // launch as radio: append similar songs (see radioSeedId)
+    QString radioSeedId{}; // entity id seeding the first radio batch (empty = use current track)
 };
 
 /**
@@ -38,7 +40,7 @@ class MpvScrobbler : public QObject
     Q_OBJECT
 
 public:
-    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, QObject *parent = nullptr);
+    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, QString radioSeedOverrideId, QObject *parent = nullptr);
 
     void start(QProcess *process, const QString &socketPath);
     void registerTracks(const QList<NavidromeTrack> &tracks);
@@ -81,6 +83,7 @@ private:
     bool m_radioEnabled = false;
     int m_radioCount = 0;
     int m_radioSeedType = 0; // 0 = song, 1 = album, 2 = artist
+    QString m_radioSeedOverrideId; // first radio batch seed (from Xr/Xar/Xlr/Xsr activation)
     QHash<QString, QPair<QString, QString>> m_songIds; // songId -> {albumId, artistId}
     int m_playlistPos = -1;
     int m_playlistCount = 0;
@@ -138,7 +141,10 @@ private:
     void launchMpv(const QString &program, QStringList args, const QList<NavidromeTrack> &tracks);
     // Fetches an album (getAlbum.view / "album" / "song") or a playlist
     // (getPlaylist.view / "playlist" / "entry") and plays/copies its tracks.
-    void fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly);
+    void fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly, bool radio = false, const QString &radioSeedId = {});
+    // Fetches all songs of an artist (getArtist.view albums, then each
+    // album's tracks) and plays/copies them.
+    void fetchAndPlayArtist(const QString &artistId, bool copyOnly, bool radio = false, const QString &radioSeedId = {});
 
     // Downloads missing cover images for matches (parallel, cache-aware)
     // and applies them as match icons where available.

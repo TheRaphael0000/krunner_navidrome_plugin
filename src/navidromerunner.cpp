@@ -20,6 +20,7 @@
 #include <QIcon>
 #include <QPixmap>
 #include <QProcess>
+#include <memory>
 #include <QSet>
 #include <QTimer>
 #include <QUuid>
@@ -119,11 +120,19 @@ void NavidromeRunner::reloadConfiguration()
     m_config.salt = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_config.token = QString::fromLatin1(QCryptographicHash::hash((m_config.password + m_config.salt).toUtf8(), QCryptographicHash::Md5).toHex());
 
+    const QString &trigger = m_config.triggerWord;
     setSyntaxes({
-        KRunner::RunnerSyntax(QStringLiteral("%1 :q:").arg(m_config.triggerWord),
-                              i18n("Search for songs on your Navidrome server")),
+        KRunner::RunnerSyntax(QStringLiteral("%1 :q:").arg(trigger),
+                              i18n("Search songs, albums, artists and playlists on your Navidrome server")),
+        KRunner::RunnerSyntax(QStringLiteral("%1s :q:").arg(trigger), i18n("Search songs only")),
+        KRunner::RunnerSyntax(QStringLiteral("%1l :q:").arg(trigger), i18n("Search albums only")),
+        KRunner::RunnerSyntax(QStringLiteral("%1a :q:").arg(trigger), i18n("Search artists only")),
+        KRunner::RunnerSyntax(QStringLiteral("%1r :q:").arg(trigger), i18n("Search and start radio from the result")),
+        KRunner::RunnerSyntax(QStringLiteral("%1sr :q:").arg(trigger), i18n("Search songs and start song radio")),
+        KRunner::RunnerSyntax(QStringLiteral("%1lr :q:").arg(trigger), i18n("Search albums and start album radio")),
+        KRunner::RunnerSyntax(QStringLiteral("%1ar :q:").arg(trigger), i18n("Search artists and start artist radio")),
         KRunner::RunnerSyntax(QStringLiteral("navidrome :q:"),
-                              i18n("Search for songs on your Navidrome server")),
+                              i18n("Search songs, albums, artists and playlists on your Navidrome server")),
     });
 }
 
@@ -156,21 +165,49 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
 {
     const QString query = context.query().trimmed();
 
+    // Trigger word X (configured, default "music"; "navidrome" is an alias)
+    // with optional suffixes: Xa artist, Xl album, Xs song, Xr radio (all),
+    // Xar artist radio, Xlr album radio, Xsr song radio. Bare X shows
+    // songs, albums, artists and playlists with standard playback.
+    enum class Mode { StandardAll, Song, Album, Artist, RadioAll, SongRadio, AlbumRadio, ArtistRadio };
+    Mode mode = Mode::StandardAll;
+
     QString term;
     if (context.singleRunnerQueryMode()) {
         term = query;
     } else {
-        const QStringList triggers = {m_config.triggerWord, QStringLiteral("navidrome")};
+        const QStringList bases = {m_config.triggerWord, QStringLiteral("navidrome")};
+        const struct {
+            const char *suffix;
+            Mode mode;
+        } candidates[] = {
+            {"ar", Mode::ArtistRadio},
+            {"lr", Mode::AlbumRadio},
+            {"sr", Mode::SongRadio},
+            {"r", Mode::RadioAll},
+            {"a", Mode::Artist},
+            {"l", Mode::Album},
+            {"s", Mode::Song},
+            {"", Mode::StandardAll},
+        };
         bool matched = false;
-        for (const QString &trigger : triggers) {
-            if (query.compare(trigger, Qt::CaseInsensitive) == 0) {
-                matched = true;
-                term.clear();
-                break;
+        for (const QString &base : bases) {
+            for (const auto &candidate : candidates) {
+                const QString trigger = base + QLatin1String(candidate.suffix);
+                if (query.compare(trigger, Qt::CaseInsensitive) == 0) {
+                    matched = true;
+                    mode = candidate.mode;
+                    term.clear();
+                    break;
+                }
+                if (query.startsWith(trigger + QLatin1Char(' '), Qt::CaseInsensitive)) {
+                    matched = true;
+                    mode = candidate.mode;
+                    term = query.mid(trigger.size() + 1).trimmed();
+                    break;
+                }
             }
-            if (query.startsWith(trigger + QLatin1Char(' '), Qt::CaseInsensitive)) {
-                matched = true;
-                term = query.mid(trigger.size() + 1).trimmed();
+            if (matched) {
                 break;
             }
         }
@@ -178,6 +215,11 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
             return;
         }
     }
+    const bool radioMode = mode == Mode::RadioAll || mode == Mode::SongRadio || mode == Mode::AlbumRadio || mode == Mode::ArtistRadio;
+    const bool showSongs = mode == Mode::StandardAll || mode == Mode::RadioAll || mode == Mode::Song || mode == Mode::SongRadio;
+    const bool showAlbums = mode == Mode::StandardAll || mode == Mode::RadioAll || mode == Mode::Album || mode == Mode::AlbumRadio;
+    const bool showArtists = mode == Mode::StandardAll || mode == Mode::RadioAll || mode == Mode::Artist || mode == Mode::ArtistRadio;
+    const bool showPlaylists = mode == Mode::StandardAll || mode == Mode::RadioAll;
     if (term.size() < 2) {
         return;
     }
@@ -194,13 +236,16 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
 
     // search3.view is the OpenSubsonic variant of search2 that also
     // returns playlists; Navidrome supports it.
+    const auto countFor = [this](bool show) {
+        return QString::number(show ? m_config.maxResults : 0);
+    };
     const QUrl url = buildRestUrl(QStringLiteral("search3.view"),
                                   {
                                       {QStringLiteral("query"), term},
-                                      {QStringLiteral("songCount"), QString::number(m_config.maxResults)},
-                                      {QStringLiteral("albumCount"), QString::number(m_config.maxResults)},
-                                      {QStringLiteral("artistCount"), QStringLiteral("0")},
-                                      {QStringLiteral("playlistCount"), QString::number(m_config.maxResults)},
+                                      {QStringLiteral("songCount"), countFor(showSongs)},
+                                      {QStringLiteral("albumCount"), countFor(showAlbums)},
+                                      {QStringLiteral("artistCount"), countFor(showArtists)},
+                                      {QStringLiteral("playlistCount"), countFor(showPlaylists)},
                                   },
                                   true);
 
@@ -217,7 +262,7 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
     QList<KRunner::QueryMatch> matches;
     QList<QString> coverArtIds; // parallel to matches; empty = keep thematic icon
     QNetworkReply *reply = networkManager.get(request);
-    connect(reply, &QNetworkReply::finished, reply, [this, reply, &matches, &coverArtIds, &loop]() {
+    connect(reply, &QNetworkReply::finished, reply, [this, reply, &matches, &coverArtIds, &loop, radioMode, showSongs, showAlbums, showArtists, showPlaylists]() {
         if (reply->error() != QNetworkReply::NoError) {
             qWarning() << "Navidrome search request failed:" << reply->errorString();
             loop.quit();
@@ -240,6 +285,9 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
         matches.reserve(songs.size());
         qreal relevance = 0.9;
         for (const QJsonValue &value : songs) {
+            if (!showSongs) {
+                break;
+            }
             const QJsonObject song = value.toObject();
             const QString title = song.value(QStringLiteral("title")).toString();
             const QString id = song.value(QStringLiteral("id")).toString();
@@ -283,6 +331,7 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
                 {QStringLiteral("songId"), id},
                 {QStringLiteral("albumId"), song.value(QStringLiteral("albumId")).toString()},
                 {QStringLiteral("artistId"), song.value(QStringLiteral("artistId")).toString()},
+                {QStringLiteral("radio"), radioMode},
             });
             match.setUrls({QUrl(streamUrl)});
             match.setActions({m_copyAction});
@@ -293,6 +342,9 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
         const QJsonArray albums = resultObject.value(QStringLiteral("album")).toArray();
         relevance = 0.85;
         for (const QJsonValue &value : albums) {
+            if (!showAlbums) {
+                break;
+            }
             const QJsonObject album = value.toObject();
             const QString name = album.value(QStringLiteral("name")).toString();
             const QString id = album.value(QStringLiteral("id")).toString();
@@ -323,15 +375,58 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
             match.setSubtext(details.isEmpty() ? i18n("Album") : details.join(QStringLiteral(" • ")));
             match.setId(QStringLiteral("navidrome://album/%1").arg(id));
             // Prefix marks the data as an album id; run() fetches its tracks.
-            match.setData(QStringLiteral("album:%1").arg(id));
+            // The "r" variant activates the album as radio.
+            match.setData(QStringLiteral("%1:%2").arg(radioMode ? QStringLiteral("albumr") : QStringLiteral("album"), id));
             match.setActions({m_copyCollectionAction});
             matches.append(match);
             coverArtIds.append(album.value(QStringLiteral("coverArt")).toString());
         }
 
+        const QJsonArray artists = resultObject.value(QStringLiteral("artist")).toArray();
+        relevance = 0.82;
+        for (const QJsonValue &value : artists) {
+            if (!showArtists) {
+                break;
+            }
+            const QJsonObject artist = value.toObject();
+            const QString name = artist.value(QStringLiteral("name")).toString();
+            const QString id = artist.value(QStringLiteral("id")).toString();
+            if (name.isEmpty() || id.isEmpty()) {
+                continue;
+            }
+
+            QStringList details;
+            const int albumCount = artist.value(QStringLiteral("albumCount")).toInt();
+            if (albumCount > 0) {
+                details << i18np("1 album", "%1 albums", albumCount);
+            }
+            const int songCount = artist.value(QStringLiteral("songCount")).toInt();
+            if (songCount > 0) {
+                details << i18np("1 song", "%1 songs", songCount);
+            }
+
+            KRunner::QueryMatch match(this);
+            match.setCategoryRelevance(KRunner::QueryMatch::CategoryRelevance::Moderate);
+            match.setRelevance(relevance);
+            relevance = qMax(0.5, relevance - 0.05);
+            match.setIconName(QStringLiteral("view-media-artist"));
+            match.setText(name);
+            match.setSubtext(details.isEmpty() ? i18n("Artist") : details.join(QStringLiteral(" • ")));
+            match.setId(QStringLiteral("navidrome://artist/%1").arg(id));
+            // Prefix marks the data as an artist id; run() fetches its tracks.
+            // The "r" variant activates the artist as radio.
+            match.setData(QStringLiteral("%1:%2").arg(radioMode ? QStringLiteral("artistr") : QStringLiteral("artist"), id));
+            match.setActions({m_copyCollectionAction});
+            matches.append(match);
+            coverArtIds.append(artist.value(QStringLiteral("coverArt")).toString());
+        }
+
         const QJsonArray playlists = resultObject.value(QStringLiteral("playlist")).toArray();
         relevance = 0.8;
         for (const QJsonValue &value : playlists) {
+            if (!showPlaylists) {
+                break;
+            }
             const QJsonObject playlist = value.toObject();
             const QString name = playlist.value(QStringLiteral("name")).toString();
             const QString id = playlist.value(QStringLiteral("id")).toString();
@@ -358,7 +453,7 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
             match.setSubtext(details.isEmpty() ? i18n("Playlist") : details.join(QStringLiteral(" • ")));
             match.setId(QStringLiteral("navidrome://playlist/%1").arg(id));
             // Prefix marks the data as a playlist id; run() fetches its tracks.
-            match.setData(QStringLiteral("playlist:%1").arg(id));
+            match.setData(QStringLiteral("%1:%2").arg(radioMode ? QStringLiteral("playlistr") : QStringLiteral("playlist"), id));
             match.setActions({m_copyCollectionAction});
             matches.append(match);
             coverArtIds.append(playlist.value(QStringLiteral("coverArt")).toString());
@@ -454,7 +549,7 @@ void NavidromeRunner::applyCoverArt(QList<KRunner::QueryMatch> &matches, const Q
     }
 }
 
-MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, QObject *parent)
+MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, QString radioSeedOverrideId, QObject *parent)
     : QObject(parent)
     , m_baseUrl(std::move(baseUrl))
     , m_username(std::move(username))
@@ -464,6 +559,7 @@ MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QSt
     , m_radioEnabled(radioEnabled)
     , m_radioCount(radioCount)
     , m_radioSeedType(radioSeedType)
+    , m_radioSeedOverrideId(std::move(radioSeedOverrideId))
 {
     m_network = new QNetworkAccessManager(this);
 }
@@ -678,6 +774,14 @@ void MpvScrobbler::maybeRequestRadio()
 
 void MpvScrobbler::fetchSimilarSongs(const QString &seedSongId)
 {
+    if (!m_radioSeedOverrideId.isEmpty()) {
+        // First radio batch (Xr/Xar/Xlr/Xsr activation): seed by the
+        // activated entity itself, regardless of the configured seed type.
+        const QString seedId = m_radioSeedOverrideId;
+        m_radioSeedOverrideId.clear();
+        requestSimilarSongs(seedId);
+        return;
+    }
     if (m_radioSeedType == 0) {
         requestSimilarSongs(seedSongId);
         return;
@@ -827,7 +931,8 @@ void NavidromeRunner::launchUrls(const QList<NavidromeTrack> &tracks)
         if (!args.isEmpty()) {
             const QString program = args.takeFirst();
             const bool isMpv = QFileInfo(program).fileName().compare(QStringLiteral("mpv"), Qt::CaseInsensitive) == 0;
-            if (isMpv && m_config.isConfigured() && (m_config.scrobble || m_config.radioEnabled)) {
+            const bool trackRadio = !tracks.isEmpty() && tracks.constFirst().radio;
+            if (isMpv && m_config.isConfigured() && (m_config.scrobble || m_config.radioEnabled || trackRadio)) {
                 // Hand mpv an .m3u with titles so its playlist shows
                 // "Artist - Title" instead of raw stream URLs.
                 const QString m3u = writeM3u(tracks, QDir::temp().filePath(QStringLiteral("krunner-navidrome-playlist.m3u")));
@@ -868,14 +973,19 @@ void NavidromeRunner::launchMpv(const QString &program, QStringList args, const 
         args.prepend(QStringLiteral("--input-ipc-server=%1").arg(ipcPath));
     }
 
+    const NavidromeTrack firstTrack = tracks.isEmpty() ? NavidromeTrack{} : tracks.constFirst();
+    const bool radioEff = m_config.radioEnabled || firstTrack.radio;
+    const int radioCountEff = radioEff ? (m_config.radioCount > 0 ? m_config.radioCount : 10) : 0;
+    const QString radioSeedOverride = firstTrack.radio ? firstTrack.radioSeedId : QString();
+
     auto *process = new QProcess();
-    auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt, m_config.scrobble, m_config.radioEnabled, m_config.radioCount, m_config.radioSeedType);
+    auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt, m_config.scrobble, radioEff, radioCountEff, m_config.radioSeedType, radioSeedOverride);
     scrobbler->registerTracks(tracks);
     scrobbler->start(process, ipcPath);
     process->start(program, args);
 }
 
-void NavidromeRunner::fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly)
+void NavidromeRunner::fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly, bool radio, const QString &radioSeedId)
 {
     auto *networkManager = new QNetworkAccessManager(this);
     QNetworkRequest request(buildRestUrl(endpoint, {{QStringLiteral("id"), collectionId}}, true));
@@ -883,7 +993,7 @@ void NavidromeRunner::fetchAndPlayCollection(const QString &endpoint, const QStr
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
 
     QNetworkReply *reply = networkManager->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, collectionKey, entryKey, copyOnly]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, collectionKey, entryKey, copyOnly, radio, radioSeedId]() {
         QList<NavidromeTrack> tracks;
         if (reply->error() != QNetworkReply::NoError) {
             qWarning() << "Navidrome collection request failed:" << reply->errorString();
@@ -927,7 +1037,103 @@ void NavidromeRunner::fetchAndPlayCollection(const QString &endpoint, const QStr
             QGuiApplication::clipboard()->setText(urls.join(QLatin1Char('\n')));
             return;
         }
+        for (NavidromeTrack &track : tracks) {
+            track.radio = radio;
+            track.radioSeedId = radioSeedId;
+        }
         launchUrls(tracks);
+    });
+}
+
+void NavidromeRunner::fetchAndPlayArtist(const QString &artistId, bool copyOnly, bool radio, const QString &radioSeedId)
+{
+    auto *networkManager = new QNetworkAccessManager(this);
+    QNetworkRequest request(buildRestUrl(QStringLiteral("getArtist.view"), {{QStringLiteral("id"), artistId}}, true));
+    request.setTransferTimeout(5000);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
+
+    QNetworkReply *reply = networkManager->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, copyOnly, radio, radioSeedId]() {
+        QStringList albumIds;
+        if (reply->error() != QNetworkReply::NoError) {
+            qWarning() << "Navidrome artist request failed:" << reply->errorString();
+        } else {
+            const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
+            const QJsonObject root = document.object().value(QStringLiteral("subsonic-response")).toObject();
+            const QJsonArray albums = root.value(QStringLiteral("artist")).toObject().value(QStringLiteral("album")).toArray();
+            for (const QJsonValue &value : albums) {
+                const QString id = value.toObject().value(QStringLiteral("id")).toString();
+                if (!id.isEmpty() && albumIds.size() < 50) {
+                    albumIds << id;
+                }
+            }
+        }
+        reply->deleteLater();
+        if (albumIds.isEmpty()) {
+            networkManager->deleteLater();
+            return;
+        }
+
+        // Fetch every album's tracks in parallel, then play in album order.
+        struct State {
+            QVector<QList<NavidromeTrack>> byAlbum;
+            int remaining = 0;
+        };
+        auto state = std::make_shared<State>();
+        state->byAlbum = QVector<QList<NavidromeTrack>>(albumIds.size());
+        state->remaining = albumIds.size();
+        for (int i = 0; i < albumIds.size(); ++i) {
+            QNetworkRequest albumRequest(buildRestUrl(QStringLiteral("getAlbum.view"), {{QStringLiteral("id"), albumIds.at(i)}}, true));
+            albumRequest.setTransferTimeout(5000);
+            albumRequest.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
+            QNetworkReply *albumReply = networkManager->get(albumRequest);
+            connect(albumReply, &QNetworkReply::finished, this, [this, albumReply, networkManager, state, i, copyOnly, radio, radioSeedId]() {
+                if (albumReply->error() == QNetworkReply::NoError) {
+                    const QJsonDocument document = QJsonDocument::fromJson(albumReply->readAll());
+                    const QJsonObject root = document.object().value(QStringLiteral("subsonic-response")).toObject();
+                    const QJsonArray songs = root.value(QStringLiteral("album")).toObject().value(QStringLiteral("song")).toArray();
+                    for (const QJsonValue &value : songs) {
+                        const QJsonObject song = value.toObject();
+                        const QString id = song.value(QStringLiteral("id")).toString();
+                        if (!id.isEmpty()) {
+                            state->byAlbum[i].append(NavidromeTrack{streamUrlForId(id),
+                                                                     song.value(QStringLiteral("title")).toString(),
+                                                                     song.value(QStringLiteral("artist")).toString(),
+                                                                     song.value(QStringLiteral("duration")).toInt(),
+                                                                     id,
+                                                                     song.value(QStringLiteral("albumId")).toString(),
+                                                                     song.value(QStringLiteral("artistId")).toString()});
+                        }
+                    }
+                }
+                albumReply->deleteLater();
+                if (--state->remaining > 0) {
+                    return;
+                }
+                networkManager->deleteLater();
+                QList<NavidromeTrack> tracks;
+                for (const QList<NavidromeTrack> &albumTracks : state->byAlbum) {
+                    tracks += albumTracks;
+                }
+                if (tracks.isEmpty()) {
+                    return;
+                }
+                if (copyOnly) {
+                    QStringList urls;
+                    urls.reserve(tracks.size());
+                    for (const NavidromeTrack &track : tracks) {
+                        urls << track.url;
+                    }
+                    QGuiApplication::clipboard()->setText(urls.join(QLatin1Char('\n')));
+                    return;
+                }
+                for (NavidromeTrack &track : tracks) {
+                    track.radio = radio;
+                    track.radioSeedId = radioSeedId;
+                }
+                launchUrls(tracks);
+            });
+        }
     });
 }
 
@@ -952,13 +1158,18 @@ void NavidromeRunner::run(const KRunner::RunnerContext &context, const KRunner::
             QGuiApplication::clipboard()->setText(streamUrl);
             return;
         }
-        launchUrls({NavidromeTrack{streamUrl,
-                                    data.value(QStringLiteral("title")).toString(),
-                                    data.value(QStringLiteral("artist")).toString(),
-                                    data.value(QStringLiteral("duration")).toInt(),
-                                    data.value(QStringLiteral("songId")).toString(),
-                                    data.value(QStringLiteral("albumId")).toString(),
-                                    data.value(QStringLiteral("artistId")).toString()}});
+        NavidromeTrack track{streamUrl,
+                             data.value(QStringLiteral("title")).toString(),
+                             data.value(QStringLiteral("artist")).toString(),
+                             data.value(QStringLiteral("duration")).toInt(),
+                             data.value(QStringLiteral("songId")).toString(),
+                             data.value(QStringLiteral("albumId")).toString(),
+                             data.value(QStringLiteral("artistId")).toString()};
+        track.radio = data.value(QStringLiteral("radio")).toBool();
+        if (track.radio) {
+            track.radioSeedId = track.songId;
+        }
+        launchUrls({track});
         return;
     }
 
@@ -966,8 +1177,26 @@ void NavidromeRunner::run(const KRunner::RunnerContext &context, const KRunner::
     if (data.isEmpty()) {
         return;
     }
+    if (data.startsWith(QStringLiteral("artistr:"))) {
+        const QString id = data.mid(8);
+        fetchAndPlayArtist(id, copyOnly, true, id);
+        return;
+    }
+    if (data.startsWith(QStringLiteral("artist:"))) {
+        fetchAndPlayArtist(data.mid(7), copyOnly);
+        return;
+    }
+    if (data.startsWith(QStringLiteral("albumr:"))) {
+        const QString id = data.mid(7);
+        fetchAndPlayCollection(QStringLiteral("getAlbum.view"), QStringLiteral("album"), QStringLiteral("song"), id, copyOnly, true, id);
+        return;
+    }
     if (data.startsWith(QStringLiteral("album:"))) {
         fetchAndPlayCollection(QStringLiteral("getAlbum.view"), QStringLiteral("album"), QStringLiteral("song"), data.mid(6), copyOnly);
+        return;
+    }
+    if (data.startsWith(QStringLiteral("playlistr:"))) {
+        fetchAndPlayCollection(QStringLiteral("getPlaylist.view"), QStringLiteral("playlist"), QStringLiteral("entry"), data.mid(10), copyOnly, true);
         return;
     }
     if (data.startsWith(QStringLiteral("playlist:"))) {
