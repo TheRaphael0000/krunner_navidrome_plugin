@@ -44,7 +44,13 @@ private:
     // Builds "<baseUrl>/rest/<endpoint>" with Subsonic auth parameters.
     QUrl buildRestUrl(const QString &endpoint, const QList<QPair<QString, QString>> &extraParams, bool json) const;
     QString streamUrlForId(const QString &songId) const;
+    // Plays a list of stream URLs (single song or a whole album/playlist).
+    void launchUrls(const QStringList &urls);
+    // Fetches an album (getAlbum.view / "album" / "song") or a playlist
+    // (getPlaylist.view / "playlist" / "entry") and plays/copies its tracks.
+    void fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly);
 
     KRunner::Action m_copyAction;
+    KRunner::Action m_copyCollectionAction;
     Config m_config;
 };

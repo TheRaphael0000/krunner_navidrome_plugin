@@ -1,1 +1,13 @@
 /build/
+# In-source CMake build artifacts (if cmake was run without -B build)
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/CTestTestfile.cmake
+/Makefile
+/bin/
+/.qt/
+/ecm_uninstall.cmake
+/prefix.sh
+/install_manifest.txt
+/*_autogen/
