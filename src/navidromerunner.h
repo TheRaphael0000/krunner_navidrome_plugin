@@ -122,6 +122,7 @@ private:
         bool scrobble = true; // mpv only: report playback (now playing + scrobble) via reportPlayback.view
         bool radioEnabled = true; // mpv only: append similar songs as soon as the last song starts
         bool coverArtEnabled = true; // download cover art for match icons
+        int dedupeAlbumMaxSongs = 5; // hide album matches with fewer songs than this when a same-titled song is listed (0 = never)
         int radioCount = 10; // songs appended per radio batch (0 disables)
         int radioSeedType = 0; // 0 = song, 1 = album, 2 = artist
         int maxResults = 10;

@@ -90,6 +90,12 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     m_coverArt->setChecked(true);
     layout->addRow(QString(), m_coverArt);
 
+    m_dedupeMaxSongs = new QSpinBox(widget());
+    m_dedupeMaxSongs->setRange(0, 50);
+    m_dedupeMaxSongs->setValue(5);
+    m_dedupeMaxSongs->setToolTip(i18n("Hide album results with fewer songs than this when a song with the same title is listed. 0 disables."));
+    layout->addRow(i18n("Hide duplicate short albums (< songs):"), m_dedupeMaxSongs);
+
     const auto markChanged = [this]() {
         markAsChanged();
     };
@@ -125,6 +131,7 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     });
     connect(m_radioCount, &QSpinBox::valueChanged, this, markChanged);
     connect(m_radioSeed, &QComboBox::currentIndexChanged, this, markChanged);
+    connect(m_dedupeMaxSongs, &QSpinBox::valueChanged, this, markChanged);
     connect(m_coverArt, &QCheckBox::toggled, this, markChanged);
     connect(m_maxResults, &QSpinBox::valueChanged, this, markChanged);
 }
@@ -153,6 +160,7 @@ void NavidromeConfig::load()
     const QSignalBlocker blockRadioCount(m_radioCount);
     const QSignalBlocker blockRadioSeed(m_radioSeed);
     const QSignalBlocker blockCoverArt(m_coverArt);
+    const QSignalBlocker blockDedupeMaxSongs(m_dedupeMaxSongs);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
     m_serverUrl->setText(group.readEntry("ServerUrl", QString()));
@@ -177,6 +185,7 @@ void NavidromeConfig::load()
     m_radioCount->setEnabled(m_radioEnabled->isChecked());
     m_coverArt->setChecked(group.readEntry("CoverArtEnabled", true));
     m_radioSeed->setCurrentIndex(qBound(0, group.readEntry("RadioSeedType", 0), 2));
+    m_dedupeMaxSongs->setValue(group.readEntry("DedupeAlbumMaxSongs", 5));
     m_maxResults->setValue(group.readEntry("MaxResults", DefaultMaxResults));
 }
 
@@ -193,6 +202,7 @@ void NavidromeConfig::save()
     group.writeEntry("RadioCount", m_radioCount->value());
     group.writeEntry("CoverArtEnabled", m_coverArt->isChecked());
     group.writeEntry("RadioSeedType", m_radioSeed->currentIndex());
+    group.writeEntry("DedupeAlbumMaxSongs", m_dedupeMaxSongs->value());
     group.writeEntry("MaxResults", m_maxResults->value());
     if (auto *cfg = group.config()) {
         cfg->syncNow();
@@ -214,6 +224,7 @@ void NavidromeConfig::defaults()
     const QSignalBlocker blockRadioCount(m_radioCount);
     const QSignalBlocker blockRadioSeed(m_radioSeed);
     const QSignalBlocker blockCoverArt(m_coverArt);
+    const QSignalBlocker blockDedupeMaxSongs(m_dedupeMaxSongs);
     const QSignalBlocker blockMaxResults(m_maxResults);
 
     m_serverUrl->clear();
@@ -229,6 +240,7 @@ void NavidromeConfig::defaults()
     m_radioCount->setEnabled(true);
     m_coverArt->setChecked(true);
     m_radioSeed->setCurrentIndex(0);
+    m_dedupeMaxSongs->setValue(5);
     m_maxResults->setValue(DefaultMaxResults);
 }
 

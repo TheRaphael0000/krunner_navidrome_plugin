@@ -5,6 +5,7 @@
 - Searches a Navidrome server via its Subsonic/OpenSubsonic API (`search3.view`) with token authentication (`md5(password + salt)`, password never sent in the URL)
 - Trigger word configurable (default `music`); `navidrome` always works as an alias
 - Configurable maximum results per type
+- Short-album dedup: albums with fewer songs than the configurable threshold (default 5) are hidden when a song result with the same title (and artist) is listed — e.g. singles whose album is named after their only track
 
 ### Trigger modes
 
@@ -70,6 +71,7 @@ All multi-track playback is handed to the player as a generated `.m3u` playlist 
 - Report playback & scrobble toggle (mpv only)
 - Song radio toggle, songs-per-batch count, seed (Song/Album/Artist) dropdown (mpv only)
 - Cover art icons toggle
+- Short-album dedupe threshold (songs)
 - Max results per type
 
 Environment variables `NAVIDROME_URL`, `NAVIDROME_USERNAME`, `NAVIDROME_PASSWORD`, `NAVIDROME_TRIGGER` override the config file values.

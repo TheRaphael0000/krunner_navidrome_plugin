@@ -20,6 +20,7 @@
 #include <QIcon>
 #include <QPixmap>
 #include <QProcess>
+#include <algorithm>
 #include <memory>
 #include <QSet>
 #include <QTimer>
@@ -113,6 +114,7 @@ void NavidromeRunner::reloadConfiguration()
     m_config.radioCount = qBound(0, group.readEntry("RadioCount", 10), 50);
     m_config.radioSeedType = qBound(0, group.readEntry("RadioSeedType", 0), 2);
     m_config.coverArtEnabled = group.readEntry("CoverArtEnabled", true);
+    m_config.dedupeAlbumMaxSongs = qBound(0, group.readEntry("DedupeAlbumMaxSongs", 5), 50);
     m_config.maxResults = qBound(1, group.readEntry("MaxResults", 10), 50);
 
     // Subsonic token auth: token = md5(password + salt). A fresh salt per
@@ -287,6 +289,7 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
         const QJsonObject resultObject = root.contains(QStringLiteral("searchResult3")) ? root.value(QStringLiteral("searchResult3")).toObject()
                                                                                        : root.value(QStringLiteral("searchResult2")).toObject();
         const QJsonArray songs = resultObject.value(QStringLiteral("song")).toArray();
+        QList<QPair<QString, QString>> songTitleArtist; // (title, artist) of listed songs, for album dedup
         matches.reserve(songs.size());
         qreal relevance = 0.9;
         for (const QJsonValue &value : songs) {
@@ -342,6 +345,7 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
             match.setActions({m_copyAction});
             matches.append(match);
             coverArtIds.append(song.value(QStringLiteral("coverArt")).toString());
+            songTitleArtist.append({title, artist});
         }
 
         const QJsonArray albums = resultObject.value(QStringLiteral("album")).toArray();
@@ -369,6 +373,18 @@ void NavidromeRunner::match(KRunner::RunnerContext &context)
             const int songCount = album.value(QStringLiteral("songCount")).toInt();
             if (songCount > 0) {
                 details << i18np("1 song", "%1 songs", songCount);
+            }
+
+            // Dedupe short albums duplicating a listed song of the same title
+            // (e.g. singles whose album is named after their only track).
+            if (m_config.dedupeAlbumMaxSongs > 0 && songCount > 0 && songCount < m_config.dedupeAlbumMaxSongs) {
+                const bool duplicatesSong = std::any_of(songTitleArtist.cbegin(), songTitleArtist.cend(), [&name, &artist](const QPair<QString, QString> &titleArtist) {
+                    return titleArtist.first.compare(name, Qt::CaseInsensitive) == 0
+                        && (titleArtist.second.isEmpty() || artist.isEmpty() || titleArtist.second.compare(artist, Qt::CaseInsensitive) == 0);
+                });
+                if (duplicatesSong) {
+                    continue;
+                }
             }
 
             KRunner::QueryMatch match(this);
