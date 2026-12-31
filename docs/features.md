@@ -61,7 +61,7 @@ All multi-track playback is handed to the player as a generated `.m3u` playlist 
 - Radio batches exclude songs already in the playlist (e.g. tracks of the album just played) and request extra similars so the batch keeps the configured size
 - **Enable/disable** toggle plus **songs per batch** count (default 10, 0 disables) in settings
 - **Seed selector** (Song / Album / Artist): automatic appends seed by the activated entity — a song seeds by that song, an album by that album (at its last track), an artist by that artist (at the end of its catalogue); later batches seed by that entity type from the then-last track. The selector applies to playlist playback, where batches seed by the last track's song/album/artist as configured. IDs are resolved from launch metadata with a `getSong.view` fallback
-- Radio trigger modes: song/artist radio (`Xr` song/artist results, `Xsr`, `Xar`) plays similar songs seeded by the activated entity directly (the seed song itself is excluded from song-radio results); album radio (`Xlr`, and album results under `Xr`) plays the album first — even when short — then continues with similar songs seeded by the album, excluding tracks already played and songs from short albums; `Xpr` plays the playlist itself, then appends radio batches seeded by the last track
+- Radio trigger modes (`Xr`, `Xar`, `Xlr`, `Xsr`) play similar songs seeded by the activated entity directly, with no exclusions — results are played as returned (including the seed song for song radio; no album/artist collection playback first); `Xpr` plays the playlist itself, then appends radio batches seeded by the last track. Later automatic batches exclude songs already queued in the session
 
 ## Settings (System Settings → Search → Plasma Search → Navidrome)
 

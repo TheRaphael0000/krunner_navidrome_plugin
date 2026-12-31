@@ -858,9 +858,9 @@ void MpvScrobbler::requestSimilarSongs(const QString &seedId)
             for (const QJsonValue &value : songs) {
                 const QJsonObject song = value.toObject();
                 const QString id = song.value(QStringLiteral("id")).toString();
-                // Never append the seed song itself, nor any song already in
-                // the playlist (e.g. tracks of the album just played).
-                if (!id.isEmpty() && id != seedId && !m_queuedSongIds.contains(id)) {
+                // Never append a song already in the playlist (e.g. tracks of
+                // the album just played; the seed song is queued while playing).
+                if (!id.isEmpty() && !m_queuedSongIds.contains(id)) {
                     const QString albumId = song.value(QStringLiteral("albumId")).toString();
                     const QString artistId = song.value(QStringLiteral("artistId")).toString();
                     m_songIds.insert(id, {albumId, artistId});
@@ -1163,8 +1163,7 @@ void NavidromeRunner::fetchAndPlayArtist(const QString &artistId, bool copyOnly,
 
 void NavidromeRunner::fetchSimilarAndPlay(const QString &seedId, bool copyOnly, int radioContextType)
 {
-    // Song radio excludes the seed song from the results, so request one extra.
-    const int count = (m_config.radioCount > 0 ? m_config.radioCount : 10) + (radioContextType == 0 ? 1 : 0);
+    const int count = m_config.radioCount > 0 ? m_config.radioCount : 10;
     auto *networkManager = new QNetworkAccessManager(this);
     QNetworkRequest request(buildRestUrl(QStringLiteral("getSimilarSongs.view"),
                                          {{QStringLiteral("id"), seedId}, {QStringLiteral("count"), QString::number(count)}},
@@ -1173,7 +1172,7 @@ void NavidromeRunner::fetchSimilarAndPlay(const QString &seedId, bool copyOnly, 
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
 
     QNetworkReply *reply = networkManager->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, copyOnly, radioContextType, seedId]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, copyOnly, radioContextType]() {
         QList<NavidromeTrack> tracks;
         if (reply->error() != QNetworkReply::NoError) {
             qWarning() << "Navidrome similar songs request failed:" << reply->errorString();
@@ -1184,8 +1183,7 @@ void NavidromeRunner::fetchSimilarAndPlay(const QString &seedId, bool copyOnly, 
             for (const QJsonValue &value : songs) {
                 const QJsonObject song = value.toObject();
                 const QString id = song.value(QStringLiteral("id")).toString();
-                // Song radio: Navidrome includes the seed song itself; don't play it again.
-                if (!id.isEmpty() && !(radioContextType == 0 && id == seedId)) {
+                if (!id.isEmpty()) {
                     NavidromeTrack track{streamUrlForId(id),
                                          song.value(QStringLiteral("title")).toString(),
                                          song.value(QStringLiteral("artist")).toString(),
@@ -1277,11 +1275,9 @@ void NavidromeRunner::run(const KRunner::RunnerContext &context, const KRunner::
         return;
     }
     if (data.startsWith(QStringLiteral("albumr:"))) {
-        // Album radio: play the album first (even when short), then let the
-        // watcher append similars seeded by this album, excluding songs
-        // from short albums and tracks already played.
-        const QString id = data.mid(7);
-        fetchAndPlayCollection(QStringLiteral("getAlbum.view"), QStringLiteral("album"), QStringLiteral("song"), id, copyOnly, true, id, 1);
+        // Album radio: play similars seeded by the album directly,
+        // without playing the album itself first.
+        fetchSimilarAndPlay(data.mid(7), copyOnly, 1);
         return;
     }
     if (data.startsWith(QStringLiteral("album:"))) {
