@@ -841,7 +841,7 @@ void MpvScrobbler::requestSimilarSongs(const QString &seedId)
     request.setTransferTimeout(5000);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
     QNetworkReply *reply = m_network->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, seedId]() {
         m_radioFetchInFlight = false;
         QList<NavidromeTrack> tracks;
         if (reply->error() != QNetworkReply::NoError) {
@@ -853,7 +853,9 @@ void MpvScrobbler::requestSimilarSongs(const QString &seedId)
             for (const QJsonValue &value : songs) {
                 const QJsonObject song = value.toObject();
                 const QString id = song.value(QStringLiteral("id")).toString();
-                if (!id.isEmpty()) {
+                // Never append the seed song itself when the seed is a song
+                // (for album/artist seeds no song id can equal the seed id).
+                if (!id.isEmpty() && id != seedId) {
                     const QString albumId = song.value(QStringLiteral("albumId")).toString();
                     const QString artistId = song.value(QStringLiteral("artistId")).toString();
                     m_songIds.insert(id, {albumId, artistId});
@@ -1157,7 +1159,7 @@ void NavidromeRunner::fetchSimilarAndPlay(const QString &seedId, bool copyOnly, 
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
 
     QNetworkReply *reply = networkManager->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, copyOnly, radioContextType]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, copyOnly, radioContextType, seedId]() {
         QList<NavidromeTrack> tracks;
         if (reply->error() != QNetworkReply::NoError) {
             qWarning() << "Navidrome similar songs request failed:" << reply->errorString();
@@ -1168,7 +1170,8 @@ void NavidromeRunner::fetchSimilarAndPlay(const QString &seedId, bool copyOnly, 
             for (const QJsonValue &value : songs) {
                 const QJsonObject song = value.toObject();
                 const QString id = song.value(QStringLiteral("id")).toString();
-                if (!id.isEmpty()) {
+                // Song radio: Navidrome includes the seed song itself; don't play it again.
+                if (!id.isEmpty() && !(radioContextType == 0 && id == seedId)) {
                     NavidromeTrack track{streamUrlForId(id),
                                          song.value(QStringLiteral("title")).toString(),
                                          song.value(QStringLiteral("artist")).toString(),
