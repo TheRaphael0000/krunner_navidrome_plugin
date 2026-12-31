@@ -114,6 +114,7 @@ void NavidromeRunner::reloadConfiguration()
     m_config.radioEnabled = group.readEntry("RadioEnabled", true);
     m_config.radioCount = qBound(0, group.readEntry("RadioCount", 10), 50);
     m_config.radioSeedType = qBound(0, group.readEntry("RadioSeedType", 0), 2);
+    m_config.radioExcludePlayed = group.readEntry("RadioExcludePlayed", true);
     m_config.coverArtEnabled = group.readEntry("CoverArtEnabled", true);
     m_config.maxResults = qBound(1, group.readEntry("MaxResults", 10), 50);
 
@@ -556,7 +557,7 @@ void NavidromeRunner::applyCoverArt(QList<KRunner::QueryMatch> &matches, const Q
     }
 }
 
-MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, int radioContextType, QString radioContextSeedId, QObject *parent)
+MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, int radioContextType, QString radioContextSeedId, bool radioExcludePlayed, QObject *parent)
     : QObject(parent)
     , m_baseUrl(std::move(baseUrl))
     , m_username(std::move(username))
@@ -566,6 +567,7 @@ MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QSt
     , m_radioEnabled(radioEnabled)
     , m_radioCount(radioCount)
     , m_radioSeedType(radioSeedType)
+    , m_radioExcludePlayed(radioExcludePlayed)
     , m_radioContextType(radioContextType)
     , m_radioContextSeedId(std::move(radioContextSeedId))
 {
@@ -858,9 +860,9 @@ void MpvScrobbler::requestSimilarSongs(const QString &seedId)
             for (const QJsonValue &value : songs) {
                 const QJsonObject song = value.toObject();
                 const QString id = song.value(QStringLiteral("id")).toString();
-                // Never append a song already in the playlist (e.g. tracks of
-                // the album just played; the seed song is queued while playing).
-                if (!id.isEmpty() && !m_queuedSongIds.contains(id)) {
+                // Skip songs already in the playlist (e.g. tracks of the album
+                // just played) when the don't-repeat setting is on.
+                if (!id.isEmpty() && !(m_radioExcludePlayed && m_queuedSongIds.contains(id))) {
                     const QString albumId = song.value(QStringLiteral("albumId")).toString();
                     const QString artistId = song.value(QStringLiteral("artistId")).toString();
                     m_songIds.insert(id, {albumId, artistId});
@@ -1001,7 +1003,7 @@ void NavidromeRunner::launchMpv(const QString &program, QStringList args, const 
     const int radioCountEff = radioEff ? (m_config.radioCount > 0 ? m_config.radioCount : 10) : 0;
 
     auto *process = new QProcess();
-    auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt, m_config.scrobble, radioEff, radioCountEff, m_config.radioSeedType, firstTrack.radioContextType, firstTrack.radioSeedId);
+    auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt, m_config.scrobble, radioEff, radioCountEff, m_config.radioSeedType, firstTrack.radioContextType, firstTrack.radioSeedId, m_config.radioExcludePlayed);
     scrobbler->registerTracks(tracks);
     scrobbler->start(process, ipcPath);
     process->start(program, args);

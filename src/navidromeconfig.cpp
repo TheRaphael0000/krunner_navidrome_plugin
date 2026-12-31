@@ -4,6 +4,7 @@
 #include <QComboBox>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QLineEdit>
 #include <QRadioButton>
 #include <QSignalBlocker>
@@ -29,25 +30,39 @@ constexpr int DefaultMaxResults = 10;
 NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     : KCModule(parent, data)
 {
-    auto *layout = new QFormLayout(widget());
+    auto *layout = new QVBoxLayout(widget());
     layout->setContentsMargins({});
+    layout->setSpacing(12);
 
-    m_serverUrl = new QLineEdit(widget());
+    auto *serverGroup = new QGroupBox(i18n("Navidrome server"), widget());
+    auto *serverLayout = new QFormLayout(serverGroup);
+    m_serverUrl = new QLineEdit(serverGroup);
     m_serverUrl->setPlaceholderText(QStringLiteral("https://music.example.com"));
-    layout->addRow(i18n("Server URL:"), m_serverUrl);
-
-    m_username = new QLineEdit(widget());
-    layout->addRow(i18n("Username:"), m_username);
-
-    m_password = new QLineEdit(widget());
+    serverLayout->addRow(i18n("Server URL:"), m_serverUrl);
+    m_username = new QLineEdit(serverGroup);
+    serverLayout->addRow(i18n("Username:"), m_username);
+    m_password = new QLineEdit(serverGroup);
     m_password->setEchoMode(QLineEdit::Password);
-    layout->addRow(i18n("Password:"), m_password);
+    serverLayout->addRow(i18n("Password:"), m_password);
+    layout->addWidget(serverGroup);
 
-    m_triggerWord = new QLineEdit(widget());
+    auto *searchGroup = new QGroupBox(i18n("Search"), widget());
+    auto *searchLayout = new QFormLayout(searchGroup);
+    m_triggerWord = new QLineEdit(searchGroup);
     m_triggerWord->setPlaceholderText(QString::fromLatin1(DefaultTriggerWord));
-    layout->addRow(i18n("Trigger word:"), m_triggerWord);
+    searchLayout->addRow(i18n("Trigger word:"), m_triggerWord);
+    m_maxResults = new QSpinBox(searchGroup);
+    m_maxResults->setRange(1, 50);
+    m_maxResults->setValue(DefaultMaxResults);
+    searchLayout->addRow(i18n("Max results:"), m_maxResults);
+    m_coverArt = new QCheckBox(i18n("Cover art icons"), searchGroup);
+    m_coverArt->setChecked(true);
+    searchLayout->addRow(QString(), m_coverArt);
+    layout->addWidget(searchGroup);
 
-    auto *playerWidget = new QWidget(widget());
+    auto *playerGroup = new QGroupBox(i18n("Player"), widget());
+    auto *playerFormLayout = new QFormLayout(playerGroup);
+    auto *playerWidget = new QWidget(playerGroup);
     auto *playerLayout = new QVBoxLayout(playerWidget);
     playerLayout->setContentsMargins({});
     m_playerDefault = new QRadioButton(i18n("System default"), playerWidget);
@@ -57,38 +72,34 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     playerLayout->addWidget(m_playerDefault);
     playerLayout->addWidget(m_playerMpv);
     playerLayout->addWidget(m_playerCustom);
-    layout->addRow(i18n("Player:"), playerWidget);
-
-    m_playerCommand = new QLineEdit(widget());
+    playerFormLayout->addRow(playerWidget);
+    m_playerCommand = new QLineEdit(playerGroup);
     m_playerCommand->setPlaceholderText(i18n("Command (stream URLs are appended)"));
     m_playerCommand->setEnabled(false);
-    layout->addRow(i18n("Player command:"), m_playerCommand);
+    playerFormLayout->addRow(i18n("Command:"), m_playerCommand);
+    layout->addWidget(playerGroup);
 
-    m_maxResults = new QSpinBox(widget());
-    m_maxResults->setRange(1, 50);
-    m_maxResults->setValue(DefaultMaxResults);
-    layout->addRow(i18n("Max results:"), m_maxResults);
-
-    m_scrobble = new QCheckBox(i18n("Report playback & scrobble (mpv only)"), widget());
+    auto *playbackGroup = new QGroupBox(i18n("Playback reporting & song radio (mpv only)"), widget());
+    auto *playbackLayout = new QFormLayout(playbackGroup);
+    m_scrobble = new QCheckBox(i18n("Report playback & scrobble"), playbackGroup);
     m_scrobble->setChecked(true);
-    layout->addRow(QString(), m_scrobble);
-
-    m_radioEnabled = new QCheckBox(i18n("Song radio: append similar songs when the last song starts (mpv only)"), widget());
+    playbackLayout->addRow(QString(), m_scrobble);
+    m_radioEnabled = new QCheckBox(i18n("Append similar songs when the last song starts"), playbackGroup);
     m_radioEnabled->setChecked(true);
-    layout->addRow(QString(), m_radioEnabled);
-
-    m_radioCount = new QSpinBox(widget());
+    playbackLayout->addRow(QString(), m_radioEnabled);
+    m_radioCount = new QSpinBox(playbackGroup);
     m_radioCount->setRange(0, 50);
     m_radioCount->setValue(10);
-    layout->addRow(i18n("Radio songs to append:"), m_radioCount);
-
-    m_radioSeed = new QComboBox(widget());
+    playbackLayout->addRow(i18n("Radio songs to append:"), m_radioCount);
+    m_radioSeed = new QComboBox(playbackGroup);
     m_radioSeed->addItems({i18n("Song"), i18n("Album"), i18n("Artist")});
-    layout->addRow(i18n("Song radio seed:"), m_radioSeed);
+    playbackLayout->addRow(i18n("Song radio seed:"), m_radioSeed);
+    m_radioExcludePlayed = new QCheckBox(i18n("Don't repeat already played songs"), playbackGroup);
+    m_radioExcludePlayed->setChecked(true);
+    playbackLayout->addRow(QString(), m_radioExcludePlayed);
+    layout->addWidget(playbackGroup);
 
-    m_coverArt = new QCheckBox(i18n("Cover art icons"), widget());
-    m_coverArt->setChecked(true);
-    layout->addRow(QString(), m_coverArt);
+    layout->addStretch();
 
 
 
@@ -123,8 +134,11 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     connect(m_scrobble, &QCheckBox::toggled, this, markChanged);
     connect(m_radioEnabled, &QCheckBox::toggled, this, [this](bool checked) {
         m_radioCount->setEnabled(checked);
+        m_radioSeed->setEnabled(checked);
+        m_radioExcludePlayed->setEnabled(checked);
         markAsChanged();
     });
+    connect(m_radioExcludePlayed, &QCheckBox::toggled, this, markChanged);
     connect(m_radioCount, &QSpinBox::valueChanged, this, markChanged);
     connect(m_radioSeed, &QComboBox::currentIndexChanged, this, markChanged);
     connect(m_coverArt, &QCheckBox::toggled, this, markChanged);
@@ -152,6 +166,7 @@ void NavidromeConfig::load()
     const QSignalBlocker blockPlayerCustom(m_playerCustom);
     const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockRadioEnabled(m_radioEnabled);
+    const QSignalBlocker blockRadioExcludePlayed(m_radioExcludePlayed);
     const QSignalBlocker blockRadioCount(m_radioCount);
     const QSignalBlocker blockRadioSeed(m_radioSeed);
     const QSignalBlocker blockCoverArt(m_coverArt);
@@ -175,8 +190,11 @@ void NavidromeConfig::load()
     m_playerCommand->setEnabled(m_playerCustom->isChecked());
     m_scrobble->setChecked(group.readEntry("Scrobble", true));
     m_radioEnabled->setChecked(group.readEntry("RadioEnabled", true));
+    m_radioExcludePlayed->setChecked(group.readEntry("RadioExcludePlayed", true));
     m_radioCount->setValue(group.readEntry("RadioCount", 10));
     m_radioCount->setEnabled(m_radioEnabled->isChecked());
+    m_radioSeed->setEnabled(m_radioEnabled->isChecked());
+    m_radioExcludePlayed->setEnabled(m_radioEnabled->isChecked());
     m_coverArt->setChecked(group.readEntry("CoverArtEnabled", true));
     m_radioSeed->setCurrentIndex(qBound(0, group.readEntry("RadioSeedType", 0), 2));
     m_maxResults->setValue(group.readEntry("MaxResults", DefaultMaxResults));
@@ -192,6 +210,7 @@ void NavidromeConfig::save()
     group.writeEntry("PlayerCommand", m_playerCommand->text().trimmed());
     group.writeEntry("Scrobble", m_scrobble->isChecked());
     group.writeEntry("RadioEnabled", m_radioEnabled->isChecked());
+    group.writeEntry("RadioExcludePlayed", m_radioExcludePlayed->isChecked());
     group.writeEntry("RadioCount", m_radioCount->value());
     group.writeEntry("CoverArtEnabled", m_coverArt->isChecked());
     group.writeEntry("RadioSeedType", m_radioSeed->currentIndex());
@@ -213,6 +232,7 @@ void NavidromeConfig::defaults()
     const QSignalBlocker blockPlayerCustom(m_playerCustom);
     const QSignalBlocker blockScrobble(m_scrobble);
     const QSignalBlocker blockRadioEnabled(m_radioEnabled);
+    const QSignalBlocker blockRadioExcludePlayed(m_radioExcludePlayed);
     const QSignalBlocker blockRadioCount(m_radioCount);
     const QSignalBlocker blockRadioSeed(m_radioSeed);
     const QSignalBlocker blockCoverArt(m_coverArt);
@@ -227,8 +247,11 @@ void NavidromeConfig::defaults()
     m_playerCommand->setEnabled(false);
     m_scrobble->setChecked(true);
     m_radioEnabled->setChecked(true);
+    m_radioExcludePlayed->setChecked(true);
     m_radioCount->setValue(10);
     m_radioCount->setEnabled(true);
+    m_radioSeed->setEnabled(true);
+    m_radioExcludePlayed->setEnabled(true);
     m_coverArt->setChecked(true);
     m_radioSeed->setCurrentIndex(0);
     m_maxResults->setValue(DefaultMaxResults);

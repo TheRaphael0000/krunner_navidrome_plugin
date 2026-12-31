@@ -42,7 +42,7 @@ class MpvScrobbler : public QObject
     Q_OBJECT
 
 public:
-    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, int radioContextType, QString radioContextSeedId, QObject *parent = nullptr);
+    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, int radioContextType, QString radioContextSeedId, bool radioExcludePlayed, QObject *parent = nullptr);
 
     void start(QProcess *process, const QString &socketPath);
     void registerTracks(const QList<NavidromeTrack> &tracks);
@@ -85,6 +85,7 @@ private:
     bool m_radioEnabled = false;
     int m_radioCount = 0;
     int m_radioSeedType = 0; // configured seed type: 0 = song, 1 = album, 2 = artist
+    bool m_radioExcludePlayed = true; // automatic appends skip songs already queued in this session
     int m_radioContextType = -1; // activated entity type for automatic radio (-1 = use m_radioSeedType)
     QString m_radioContextSeedId; // first automatic radio batch seed (activated entity id)
     QHash<QString, QPair<QString, QString>> m_songIds; // songId -> {albumId, artistId}
@@ -127,6 +128,7 @@ private:
 
         int radioCount = 10; // songs appended per radio batch (0 disables)
         int radioSeedType = 0; // 0 = song, 1 = album, 2 = artist
+        bool radioExcludePlayed = true; // automatic radio appends skip already-queued songs
         int maxResults = 10;
         QString salt; // per-reload salt for Subsonic token auth
         QString token; // md5(password + salt)
