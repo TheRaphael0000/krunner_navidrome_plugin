@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QLabel>
 #include <QLineEdit>
 #include <QRadioButton>
 #include <QSignalBlocker>
@@ -60,6 +61,12 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     searchLayout->addRow(QString(), m_coverArt);
     layout->addWidget(searchGroup);
 
+    auto *triggerGroup = new QGroupBox(i18n("Trigger modes"), widget());
+    auto *triggerLayout = new QVBoxLayout(triggerGroup);
+    m_triggerExamples = new QLabel(triggerGroup);
+    triggerLayout->addWidget(m_triggerExamples);
+    layout->addWidget(triggerGroup);
+
     auto *playerGroup = new QGroupBox(i18n("Player"), widget());
     auto *playerFormLayout = new QFormLayout(playerGroup);
     auto *playerWidget = new QWidget(playerGroup);
@@ -110,6 +117,9 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     connect(m_username, &QLineEdit::textChanged, this, markChanged);
     connect(m_password, &QLineEdit::textChanged, this, markChanged);
     connect(m_triggerWord, &QLineEdit::textChanged, this, markChanged);
+    connect(m_triggerWord, &QLineEdit::textChanged, this, [this]() {
+        updateTriggerExamples();
+    });
     connect(m_playerCommand, &QLineEdit::textChanged, this, markChanged);
     // Preset radios fill (and lock) the command; Custom unlocks it for editing.
     const auto selectPreset = [this](QRadioButton *radio, const QString &command) {
@@ -143,6 +153,34 @@ NavidromeConfig::NavidromeConfig(QObject *parent, const KPluginMetaData &data)
     connect(m_radioSeed, &QComboBox::currentIndexChanged, this, markChanged);
     connect(m_coverArt, &QCheckBox::toggled, this, markChanged);
     connect(m_maxResults, &QSpinBox::valueChanged, this, markChanged);
+
+    updateTriggerExamples();
+}
+
+void NavidromeConfig::updateTriggerExamples()
+{
+    QString trigger = m_triggerWord->text().trimmed().toLower();
+    if (trigger.isEmpty()) {
+        trigger = QString::fromLatin1(DefaultTriggerWord);
+    }
+    const QString x = trigger.toHtmlEscaped();
+    const QString term = i18n("&lt;search term&gt;");
+    const auto line = [&x, &term](const QString &suffix, const QString &description) {
+        return QStringLiteral("<b>%1%2</b> %3 — %4").arg(x, suffix.toHtmlEscaped(), term, description.toHtmlEscaped());
+    };
+    m_triggerExamples->setText(QStringList{
+                                   line(QString(), i18n("songs, albums, artists, playlists")),
+                                   line(QStringLiteral("s"), i18n("songs only")),
+                                   line(QStringLiteral("l"), i18n("albums only")),
+                                   line(QStringLiteral("a"), i18n("artists only")),
+                                   line(QStringLiteral("p"), i18n("playlists only")),
+                                   line(QStringLiteral("r"), i18n("all, radio playback")),
+                                   line(QStringLiteral("sr"), i18n("song radio")),
+                                   line(QStringLiteral("lr"), i18n("album radio")),
+                                   line(QStringLiteral("ar"), i18n("artist radio")),
+                                   line(QStringLiteral("pr"), i18n("playlist radio")),
+                               }
+                                   .join(QStringLiteral("<br/>")));
 }
 
 KConfigGroup NavidromeConfig::configGroup() const
@@ -198,6 +236,7 @@ void NavidromeConfig::load()
     m_coverArt->setChecked(group.readEntry("CoverArtEnabled", true));
     m_radioSeed->setCurrentIndex(qBound(0, group.readEntry("RadioSeedType", 0), 2));
     m_maxResults->setValue(group.readEntry("MaxResults", DefaultMaxResults));
+    updateTriggerExamples();
 }
 
 void NavidromeConfig::save()
@@ -255,6 +294,7 @@ void NavidromeConfig::defaults()
     m_coverArt->setChecked(true);
     m_radioSeed->setCurrentIndex(0);
     m_maxResults->setValue(DefaultMaxResults);
+    updateTriggerExamples();
 }
 
 K_PLUGIN_CLASS_WITH_JSON(NavidromeConfig, "kcm_krunner_navidrome.json")

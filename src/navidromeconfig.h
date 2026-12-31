@@ -4,6 +4,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QLabel;
 class QLineEdit;
 class QRadioButton;
 class QSpinBox;
@@ -27,11 +28,13 @@ public:
 
 private:
     KConfigGroup configGroup() const;
+    void updateTriggerExamples();
 
     QLineEdit *m_serverUrl = nullptr;
     QLineEdit *m_username = nullptr;
     QLineEdit *m_password = nullptr;
     QLineEdit *m_triggerWord = nullptr;
+    QLabel *m_triggerExamples = nullptr;
     QLineEdit *m_playerCommand = nullptr;
     QRadioButton *m_playerDefault = nullptr;
     QRadioButton *m_playerMpv = nullptr;
