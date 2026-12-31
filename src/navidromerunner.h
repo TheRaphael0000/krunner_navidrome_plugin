@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QImage>
 #include <QMutex>
+#include <QSet>
 #include <QUrl>
 
 class QLocalSocket;
@@ -41,7 +42,7 @@ class MpvScrobbler : public QObject
     Q_OBJECT
 
 public:
-    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, int radioContextType, QString radioContextSeedId, QObject *parent = nullptr);
+    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, int radioContextType, QString radioContextSeedId, int radioMinAlbumSongs, QObject *parent = nullptr);
 
     void start(QProcess *process, const QString &socketPath);
     void registerTracks(const QList<NavidromeTrack> &tracks);
@@ -84,9 +85,11 @@ private:
     bool m_radioEnabled = false;
     int m_radioCount = 0;
     int m_radioSeedType = 0; // configured seed type: 0 = song, 1 = album, 2 = artist
+    int m_radioMinAlbumSongs = 5; // skip radio songs from albums with fewer songs (0 = off)
     int m_radioContextType = -1; // activated entity type for automatic radio (-1 = use m_radioSeedType)
     QString m_radioContextSeedId; // first automatic radio batch seed (activated entity id)
     QHash<QString, QPair<QString, QString>> m_songIds; // songId -> {albumId, artistId}
+    QSet<QString> m_queuedSongIds; // every song queued in this mpv session (radio excludes repeats)
     int m_playlistPos = -1;
     int m_playlistCount = 0;
     bool m_radioRequested = false;
@@ -122,7 +125,7 @@ private:
         bool scrobble = true; // mpv only: report playback (now playing + scrobble) via reportPlayback.view
         bool radioEnabled = true; // mpv only: append similar songs as soon as the last song starts
         bool coverArtEnabled = true; // download cover art for match icons
-        int dedupeAlbumMaxSongs = 5; // hide album matches with fewer songs than this when a same-titled song is listed (0 = never)
+        int radioMinAlbumSongs = 5; // radio batches skip songs from albums with fewer songs than this (0 = off)
         int radioCount = 10; // songs appended per radio batch (0 disables)
         int radioSeedType = 0; // 0 = song, 1 = album, 2 = artist
         int maxResults = 10;

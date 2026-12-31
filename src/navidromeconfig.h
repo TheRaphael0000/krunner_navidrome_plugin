@@ -41,6 +41,6 @@ private:
     QCheckBox *m_coverArt = nullptr;
     QComboBox *m_radioSeed = nullptr;
     QSpinBox *m_radioCount = nullptr;
-    QSpinBox *m_dedupeMaxSongs = nullptr;
+    QSpinBox *m_radioMinAlbumSongs = nullptr;
     QSpinBox *m_maxResults = nullptr;
 };
