@@ -59,7 +59,7 @@ All multi-track playback is handed to the player as a generated `.m3u` playlist 
 
 - Fires as soon as the last song in the playlist starts: fetches similar songs (`getSimilarSongs.view`) seeded as configured and appends them to mpv's playlist (via `loadlist` on a titled `.m3u`, so entries are visible immediately), then repeats with each new batch — endless playback
 - **Enable/disable** toggle plus **songs per batch** count (default 10, 0 disables) in settings
-- **Seed selector** (Song / Album / Artist): later batches seed from the then-current track's song/album/artist ID; IDs are resolved from launch metadata with a `getSong.view` fallback
+- **Seed selector** (Song / Album / Artist): automatic appends seed by the activated entity — a song seeds by that song, an album by that album (at its last track), an artist by that artist (at the end of its catalogue); later batches seed by that entity type from the then-last track. The selector applies to playlist playback, where batches seed by the last track's song/album/artist as configured. IDs are resolved from launch metadata with a `getSong.view` fallback
 - Radio trigger modes (`Xr`, `Xar`, `Xlr`, `Xsr`) play similar songs seeded by the activated entity directly (no album/artist collection playback first); `Xpr` plays the playlist itself, then appends radio batches seeded by the last track
 
 ## Settings (System Settings → Search → Plasma Search → Navidrome)

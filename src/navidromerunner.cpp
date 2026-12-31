@@ -554,7 +554,7 @@ void NavidromeRunner::applyCoverArt(QList<KRunner::QueryMatch> &matches, const Q
     }
 }
 
-MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, QString radioSeedOverrideId, QObject *parent)
+MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, int radioContextType, QString radioContextSeedId, QObject *parent)
     : QObject(parent)
     , m_baseUrl(std::move(baseUrl))
     , m_username(std::move(username))
@@ -564,7 +564,8 @@ MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QSt
     , m_radioEnabled(radioEnabled)
     , m_radioCount(radioCount)
     , m_radioSeedType(radioSeedType)
-    , m_radioSeedOverrideId(std::move(radioSeedOverrideId))
+    , m_radioContextType(radioContextType)
+    , m_radioContextSeedId(std::move(radioContextSeedId))
 {
     m_network = new QNetworkAccessManager(this);
 }
@@ -779,21 +780,23 @@ void MpvScrobbler::maybeRequestRadio()
 
 void MpvScrobbler::fetchSimilarSongs(const QString &seedSongId)
 {
-    if (!m_radioSeedOverrideId.isEmpty()) {
-        // First radio batch (Xr/Xar/Xlr/Xsr activation): seed by the
-        // activated entity itself, regardless of the configured seed type.
-        const QString seedId = m_radioSeedOverrideId;
-        m_radioSeedOverrideId.clear();
+    if (!m_radioContextSeedId.isEmpty()) {
+        // First automatic radio batch: seed by the activated entity itself
+        // (song/album/artist playback), regardless of the configured seed type.
+        const QString seedId = m_radioContextSeedId;
+        m_radioContextSeedId.clear();
         requestSimilarSongs(seedId);
         return;
     }
-    if (m_radioSeedType == 0) {
+    // Later batches (and playlists) seed by entity type resolved from the
+    // last track: the activated entity's type if set, else the configured type.
+    const int effectiveType = m_radioContextType >= 0 ? m_radioContextType : m_radioSeedType;
+    if (effectiveType == 0) {
         requestSimilarSongs(seedSongId);
         return;
     }
-    // Album/artist seed: resolve the current song's album/artist id.
     const auto ids = m_songIds.value(seedSongId);
-    QString seedId = m_radioSeedType == 1 ? ids.first : ids.second;
+    QString seedId = effectiveType == 1 ? ids.first : ids.second;
     if (!seedId.isEmpty()) {
         requestSimilarSongs(seedId);
         return;
@@ -804,7 +807,7 @@ void MpvScrobbler::fetchSimilarSongs(const QString &seedSongId)
     request.setTransferTimeout(5000);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
     QNetworkReply *reply = m_network->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, seedSongId]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, seedSongId, effectiveType]() {
         QString resolved;
         if (reply->error() == QNetworkReply::NoError) {
             const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
@@ -812,7 +815,7 @@ void MpvScrobbler::fetchSimilarSongs(const QString &seedSongId)
             const QString albumId = song.value(QStringLiteral("albumId")).toString();
             const QString artistId = song.value(QStringLiteral("artistId")).toString();
             m_songIds.insert(seedSongId, {albumId, artistId});
-            resolved = m_radioSeedType == 1 ? albumId : artistId;
+            resolved = effectiveType == 1 ? albumId : artistId;
         } else {
             qWarning() << "Navidrome song lookup for radio seed failed:" << reply->errorString();
         }
@@ -981,16 +984,15 @@ void NavidromeRunner::launchMpv(const QString &program, QStringList args, const 
     const NavidromeTrack firstTrack = tracks.isEmpty() ? NavidromeTrack{} : tracks.constFirst();
     const bool radioEff = m_config.radioEnabled || firstTrack.radio;
     const int radioCountEff = radioEff ? (m_config.radioCount > 0 ? m_config.radioCount : 10) : 0;
-    const QString radioSeedOverride = firstTrack.radio ? firstTrack.radioSeedId : QString();
 
     auto *process = new QProcess();
-    auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt, m_config.scrobble, radioEff, radioCountEff, m_config.radioSeedType, radioSeedOverride);
+    auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt, m_config.scrobble, radioEff, radioCountEff, m_config.radioSeedType, firstTrack.radioContextType, firstTrack.radioSeedId);
     scrobbler->registerTracks(tracks);
     scrobbler->start(process, ipcPath);
     process->start(program, args);
 }
 
-void NavidromeRunner::fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly, bool radio, const QString &radioSeedId)
+void NavidromeRunner::fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly, bool radio, const QString &radioSeedId, int radioContextType)
 {
     auto *networkManager = new QNetworkAccessManager(this);
     QNetworkRequest request(buildRestUrl(endpoint, {{QStringLiteral("id"), collectionId}}, true));
@@ -998,7 +1000,7 @@ void NavidromeRunner::fetchAndPlayCollection(const QString &endpoint, const QStr
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
 
     QNetworkReply *reply = networkManager->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, collectionKey, entryKey, copyOnly, radio, radioSeedId]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, collectionKey, entryKey, copyOnly, radio, radioSeedId, radioContextType]() {
         QList<NavidromeTrack> tracks;
         if (reply->error() != QNetworkReply::NoError) {
             qWarning() << "Navidrome collection request failed:" << reply->errorString();
@@ -1045,12 +1047,13 @@ void NavidromeRunner::fetchAndPlayCollection(const QString &endpoint, const QStr
         for (NavidromeTrack &track : tracks) {
             track.radio = radio;
             track.radioSeedId = radioSeedId;
+            track.radioContextType = radioContextType;
         }
         launchUrls(tracks);
     });
 }
 
-void NavidromeRunner::fetchAndPlayArtist(const QString &artistId, bool copyOnly, bool radio, const QString &radioSeedId)
+void NavidromeRunner::fetchAndPlayArtist(const QString &artistId, bool copyOnly, bool radio, const QString &radioSeedId, int radioContextType)
 {
     auto *networkManager = new QNetworkAccessManager(this);
     QNetworkRequest request(buildRestUrl(QStringLiteral("getArtist.view"), {{QStringLiteral("id"), artistId}}, true));
@@ -1058,7 +1061,7 @@ void NavidromeRunner::fetchAndPlayArtist(const QString &artistId, bool copyOnly,
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
 
     QNetworkReply *reply = networkManager->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, copyOnly, radio, radioSeedId]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, copyOnly, radio, radioSeedId, radioContextType]() {
         QStringList albumIds;
         if (reply->error() != QNetworkReply::NoError) {
             qWarning() << "Navidrome artist request failed:" << reply->errorString();
@@ -1092,7 +1095,7 @@ void NavidromeRunner::fetchAndPlayArtist(const QString &artistId, bool copyOnly,
             albumRequest.setTransferTimeout(5000);
             albumRequest.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
             QNetworkReply *albumReply = networkManager->get(albumRequest);
-            connect(albumReply, &QNetworkReply::finished, this, [this, albumReply, networkManager, state, i, copyOnly, radio, radioSeedId]() {
+            connect(albumReply, &QNetworkReply::finished, this, [this, albumReply, networkManager, state, i, copyOnly, radio, radioSeedId, radioContextType]() {
                 if (albumReply->error() == QNetworkReply::NoError) {
                     const QJsonDocument document = QJsonDocument::fromJson(albumReply->readAll());
                     const QJsonObject root = document.object().value(QStringLiteral("subsonic-response")).toObject();
@@ -1135,6 +1138,7 @@ void NavidromeRunner::fetchAndPlayArtist(const QString &artistId, bool copyOnly,
                 for (NavidromeTrack &track : tracks) {
                     track.radio = radio;
                     track.radioSeedId = radioSeedId;
+                    track.radioContextType = radioContextType;
                 }
                 launchUrls(tracks);
             });
@@ -1142,7 +1146,7 @@ void NavidromeRunner::fetchAndPlayArtist(const QString &artistId, bool copyOnly,
     });
 }
 
-void NavidromeRunner::fetchSimilarAndPlay(const QString &seedId, bool copyOnly)
+void NavidromeRunner::fetchSimilarAndPlay(const QString &seedId, bool copyOnly, int radioContextType)
 {
     const int count = m_config.radioCount > 0 ? m_config.radioCount : 10;
     auto *networkManager = new QNetworkAccessManager(this);
@@ -1153,7 +1157,7 @@ void NavidromeRunner::fetchSimilarAndPlay(const QString &seedId, bool copyOnly)
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
 
     QNetworkReply *reply = networkManager->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, copyOnly]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, networkManager, copyOnly, radioContextType]() {
         QList<NavidromeTrack> tracks;
         if (reply->error() != QNetworkReply::NoError) {
             qWarning() << "Navidrome similar songs request failed:" << reply->errorString();
@@ -1172,8 +1176,9 @@ void NavidromeRunner::fetchSimilarAndPlay(const QString &seedId, bool copyOnly)
                                          id,
                                          song.value(QStringLiteral("albumId")).toString(),
                                          song.value(QStringLiteral("artistId")).toString()};
-                    // Keep radio going: appended batches seed from the last track.
+                    // Keep radio going: appended batches seed by activated entity type.
                     track.radio = true;
+                    track.radioContextType = radioContextType;
                     tracks.append(track);
                 }
             }
@@ -1223,11 +1228,14 @@ void NavidromeRunner::run(const KRunner::RunnerContext &context, const KRunner::
                              data.value(QStringLiteral("albumId")).toString(),
                              data.value(QStringLiteral("artistId")).toString()};
         track.radio = data.value(QStringLiteral("radio")).toBool();
+        // Automatic radio context: standard song playback seeds by this song.
+        track.radioContextType = 0;
+        track.radioSeedId = track.songId;
         if (track.radio) {
             // Radio activation plays similar songs directly, not the song itself.
             const QString seedId = !track.songId.isEmpty() ? track.songId
                                                            : QUrlQuery(QUrl(track.url).query()).queryItemValue(QStringLiteral("id"));
-            fetchSimilarAndPlay(seedId, copyOnly);
+            fetchSimilarAndPlay(seedId, copyOnly, 0);
             return;
         }
         if (copyOnly) {
@@ -1243,19 +1251,21 @@ void NavidromeRunner::run(const KRunner::RunnerContext &context, const KRunner::
         return;
     }
     if (data.startsWith(QStringLiteral("artistr:"))) {
-        fetchSimilarAndPlay(data.mid(8), copyOnly);
+        fetchSimilarAndPlay(data.mid(8), copyOnly, 2);
         return;
     }
     if (data.startsWith(QStringLiteral("artist:"))) {
-        fetchAndPlayArtist(data.mid(7), copyOnly);
+        const QString id = data.mid(7);
+        fetchAndPlayArtist(id, copyOnly, false, id, 2);
         return;
     }
     if (data.startsWith(QStringLiteral("albumr:"))) {
-        fetchSimilarAndPlay(data.mid(7), copyOnly);
+        fetchSimilarAndPlay(data.mid(7), copyOnly, 1);
         return;
     }
     if (data.startsWith(QStringLiteral("album:"))) {
-        fetchAndPlayCollection(QStringLiteral("getAlbum.view"), QStringLiteral("album"), QStringLiteral("song"), data.mid(6), copyOnly);
+        const QString id = data.mid(6);
+        fetchAndPlayCollection(QStringLiteral("getAlbum.view"), QStringLiteral("album"), QStringLiteral("song"), id, copyOnly, false, id, 1);
         return;
     }
     if (data.startsWith(QStringLiteral("playlistr:"))) {

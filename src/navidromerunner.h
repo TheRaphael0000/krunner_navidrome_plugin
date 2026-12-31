@@ -24,6 +24,7 @@ struct NavidromeTrack {
     QString artistId{};
     bool radio = false; // launch as radio: append similar songs (see radioSeedId)
     QString radioSeedId{}; // entity id seeding the first radio batch (empty = use current track)
+    int radioContextType = -1; // activated entity type for automatic radio: 0 song, 1 album, 2 artist, -1 = none (use seed setting)
 };
 
 /**
@@ -40,7 +41,7 @@ class MpvScrobbler : public QObject
     Q_OBJECT
 
 public:
-    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, QString radioSeedOverrideId, QObject *parent = nullptr);
+    MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, int radioContextType, QString radioContextSeedId, QObject *parent = nullptr);
 
     void start(QProcess *process, const QString &socketPath);
     void registerTracks(const QList<NavidromeTrack> &tracks);
@@ -82,8 +83,9 @@ private:
     bool m_reportingEnabled = true;
     bool m_radioEnabled = false;
     int m_radioCount = 0;
-    int m_radioSeedType = 0; // 0 = song, 1 = album, 2 = artist
-    QString m_radioSeedOverrideId; // first radio batch seed (from Xr/Xar/Xlr/Xsr activation)
+    int m_radioSeedType = 0; // configured seed type: 0 = song, 1 = album, 2 = artist
+    int m_radioContextType = -1; // activated entity type for automatic radio (-1 = use m_radioSeedType)
+    QString m_radioContextSeedId; // first automatic radio batch seed (activated entity id)
     QHash<QString, QPair<QString, QString>> m_songIds; // songId -> {albumId, artistId}
     int m_playlistPos = -1;
     int m_playlistCount = 0;
@@ -141,13 +143,13 @@ private:
     void launchMpv(const QString &program, QStringList args, const QList<NavidromeTrack> &tracks);
     // Fetches an album (getAlbum.view / "album" / "song") or a playlist
     // (getPlaylist.view / "playlist" / "entry") and plays/copies its tracks.
-    void fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly, bool radio = false, const QString &radioSeedId = {});
+    void fetchAndPlayCollection(const QString &endpoint, const QString &collectionKey, const QString &entryKey, const QString &collectionId, bool copyOnly, bool radio = false, const QString &radioSeedId = {}, int radioContextType = -1);
     // Fetches all songs of an artist (getArtist.view albums, then each
     // album's tracks) and plays/copies them.
-    void fetchAndPlayArtist(const QString &artistId, bool copyOnly, bool radio = false, const QString &radioSeedId = {});
+    void fetchAndPlayArtist(const QString &artistId, bool copyOnly, bool radio = false, const QString &radioSeedId = {}, int radioContextType = -1);
     // Radio activation: plays songs similar to the seed entity directly
     // (getSimilarSongs.view), instead of the entity's own tracks.
-    void fetchSimilarAndPlay(const QString &seedId, bool copyOnly);
+    void fetchSimilarAndPlay(const QString &seedId, bool copyOnly, int radioContextType = -1);
 
     // Downloads missing cover images for matches (parallel, cache-aware)
     // and applies them as match icons where available.
