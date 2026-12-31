@@ -10,7 +10,7 @@
         "Icon": "audio-x-generic",
         "License": "MIT",
         "Name": "Navidrome",
-        "Version": "0.1.0",
+        "Version": "0.0",
         "Website": "https://github.com/TheRaphael0000/krunner_navidrome_plugin"
     },
     "X-KDE-ConfigModule": "kf6/krunner/kcms/kcm_krunner_navidrome",
