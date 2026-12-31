@@ -22,7 +22,6 @@
 #include <QPixmap>
 #include <QProcess>
 #include <algorithm>
-#include <functional>
 #include <memory>
 #include <QSet>
 #include <QTimer>
@@ -81,56 +80,6 @@ QString writeM3u(const QList<NavidromeTrack> &tracks, const QString &path)
     return path;
 }
 
-// Removes tracks whose album has fewer than minSongs songs, by fetching
-// getAlbum for each distinct album id in parallel (bounded wait). Tracks
-// whose album size is unknown (no album id / fetch failed) are kept.
-// Blocks in a nested event loop; call from a reply handler.
-void filterShortAlbumTracks(QList<NavidromeTrack> &tracks, QNetworkAccessManager *networkManager, const std::function<QUrl(const QString &)> &urlForAlbumId, int minSongs)
-{
-    if (minSongs <= 0) {
-        return;
-    }
-    QSet<QString> albumIds;
-    for (const NavidromeTrack &track : tracks) {
-        if (!track.albumId.isEmpty()) {
-            albumIds.insert(track.albumId);
-        }
-    }
-    if (albumIds.isEmpty()) {
-        return;
-    }
-    QHash<QString, int> sizes;
-    QEventLoop loop;
-    QTimer::singleShot(3000, &loop, &QEventLoop::quit);
-    int pending = albumIds.size();
-    for (const QString &albumId : albumIds) {
-        QNetworkRequest request(urlForAlbumId(albumId));
-        request.setTransferTimeout(2500);
-        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
-        QNetworkReply *reply = networkManager->get(request);
-        QObject::connect(reply, &QNetworkReply::finished, reply, [reply, albumId, &sizes, &loop, &pending]() {
-            if (reply->error() == QNetworkReply::NoError) {
-                const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
-                const QJsonObject album = document.object().value(QStringLiteral("subsonic-response")).toObject().value(QStringLiteral("album")).toObject();
-                const int songCount = album.value(QStringLiteral("songCount")).toInt();
-                if (songCount > 0) {
-                    sizes.insert(albumId, songCount);
-                }
-            }
-            if (--pending <= 0) {
-                loop.quit();
-            }
-        });
-    }
-    loop.exec();
-
-    tracks.erase(std::remove_if(tracks.begin(), tracks.end(), [&sizes, minSongs](const NavidromeTrack &track) {
-                     const auto it = sizes.constFind(track.albumId);
-                     return it != sizes.constEnd() && it.value() < minSongs;
-                 }),
-                 tracks.end());
-}
-
 QString formatDuration(int totalSeconds)
 {
     if (totalSeconds <= 0) {
@@ -166,7 +115,6 @@ void NavidromeRunner::reloadConfiguration()
     m_config.radioCount = qBound(0, group.readEntry("RadioCount", 10), 50);
     m_config.radioSeedType = qBound(0, group.readEntry("RadioSeedType", 0), 2);
     m_config.coverArtEnabled = group.readEntry("CoverArtEnabled", true);
-    m_config.radioMinAlbumSongs = qBound(0, group.readEntry("RadioMinAlbumSongs", 5), 50);
     m_config.maxResults = qBound(1, group.readEntry("MaxResults", 10), 50);
 
     // Subsonic token auth: token = md5(password + salt). A fresh salt per
@@ -608,7 +556,7 @@ void NavidromeRunner::applyCoverArt(QList<KRunner::QueryMatch> &matches, const Q
     }
 }
 
-MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, int radioContextType, QString radioContextSeedId, int radioMinAlbumSongs, QObject *parent)
+MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QString salt, bool reportingEnabled, bool radioEnabled, int radioCount, int radioSeedType, int radioContextType, QString radioContextSeedId, QObject *parent)
     : QObject(parent)
     , m_baseUrl(std::move(baseUrl))
     , m_username(std::move(username))
@@ -618,7 +566,6 @@ MpvScrobbler::MpvScrobbler(QString baseUrl, QString username, QString token, QSt
     , m_radioEnabled(radioEnabled)
     , m_radioCount(radioCount)
     , m_radioSeedType(radioSeedType)
-    , m_radioMinAlbumSongs(radioMinAlbumSongs)
     , m_radioContextType(radioContextType)
     , m_radioContextSeedId(std::move(radioContextSeedId))
 {
@@ -891,8 +838,11 @@ void MpvScrobbler::requestSimilarSongs(const QString &seedId)
         return;
     }
     m_radioFetchInFlight = true;
+    // Request extra similars to compensate for exclusions (seed/already
+    // queued songs), capped, so batches keep the configured size.
+    const int requestCount = m_radioCount + qMin(m_queuedSongIds.size(), 20);
     const QUrl url = restUrl(QStringLiteral("getSimilarSongs.view"),
-                             {{QStringLiteral("id"), seedId}, {QStringLiteral("count"), QString::number(m_radioCount)}});
+                             {{QStringLiteral("id"), seedId}, {QStringLiteral("count"), QString::number(requestCount)}});
     QNetworkRequest request(url);
     request.setTransferTimeout(5000);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("krunner-navidrome/0.1"));
@@ -928,11 +878,11 @@ void MpvScrobbler::requestSimilarSongs(const QString &seedId)
         for (const NavidromeTrack &track : tracks) {
             m_queuedSongIds.insert(track.songId);
         }
-        filterShortAlbumTracks(tracks, m_network, [this](const QString &albumId) {
-                                  return restUrl(QStringLiteral("getAlbum.view"), {{QStringLiteral("id"), albumId}});
-                              },
-                              m_radioMinAlbumSongs);
         m_radioFetchInFlight = false;
+        // Keep the batch at the configured size despite exclusions above.
+        if (tracks.size() > m_radioCount) {
+            tracks.resize(m_radioCount);
+        }
 
         if (tracks.isEmpty() || !m_socket || m_socket->state() != QLocalSocket::ConnectedState) {
             return;
@@ -1051,7 +1001,7 @@ void NavidromeRunner::launchMpv(const QString &program, QStringList args, const 
     const int radioCountEff = radioEff ? (m_config.radioCount > 0 ? m_config.radioCount : 10) : 0;
 
     auto *process = new QProcess();
-    auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt, m_config.scrobble, radioEff, radioCountEff, m_config.radioSeedType, firstTrack.radioContextType, firstTrack.radioSeedId, m_config.radioMinAlbumSongs);
+    auto *scrobbler = new MpvScrobbler(m_config.baseUrl, m_config.username, m_config.token, m_config.salt, m_config.scrobble, radioEff, radioCountEff, m_config.radioSeedType, firstTrack.radioContextType, firstTrack.radioSeedId);
     scrobbler->registerTracks(tracks);
     scrobbler->start(process, ipcPath);
     process->start(program, args);
@@ -1213,7 +1163,8 @@ void NavidromeRunner::fetchAndPlayArtist(const QString &artistId, bool copyOnly,
 
 void NavidromeRunner::fetchSimilarAndPlay(const QString &seedId, bool copyOnly, int radioContextType)
 {
-    const int count = m_config.radioCount > 0 ? m_config.radioCount : 10;
+    // Song radio excludes the seed song from the results, so request one extra.
+    const int count = (m_config.radioCount > 0 ? m_config.radioCount : 10) + (radioContextType == 0 ? 1 : 0);
     auto *networkManager = new QNetworkAccessManager(this);
     QNetworkRequest request(buildRestUrl(QStringLiteral("getSimilarSongs.view"),
                                          {{QStringLiteral("id"), seedId}, {QStringLiteral("count"), QString::number(count)}},
@@ -1249,10 +1200,6 @@ void NavidromeRunner::fetchSimilarAndPlay(const QString &seedId, bool copyOnly, 
                 }
             }
         }
-        filterShortAlbumTracks(tracks, networkManager, [this](const QString &albumId) {
-                                 return buildRestUrl(QStringLiteral("getAlbum.view"), {{QStringLiteral("id"), albumId}}, true);
-                             },
-                             m_config.radioMinAlbumSongs);
         reply->deleteLater();
         networkManager->deleteLater();
 
